@@ -56,6 +56,32 @@ function doPost(e) {
       }
     }
 
+    // 1.5 อัปเดตลิงก์เข้าใช้งาน Online Links แยกจากตาราง Live Transactions
+    if (data.action === "update_online_links") {
+      var linksSheetName = "Online Links";
+      var linksSheet = ss.getSheetByName(linksSheetName);
+      if (!linksSheet) {
+        linksSheet = ss.insertSheet(linksSheetName);
+      }
+
+      var linkHeaders = data.headers || [];
+      var linkRows = data.rows || [];
+      linksSheet.clearContents();
+
+      if (linkHeaders.length > 0) {
+        linksSheet.appendRow(linkHeaders);
+        var linkHeaderRange = linksSheet.getRange(1, 1, 1, linkHeaders.length);
+        linkHeaderRange.setFontWeight("bold");
+        linkHeaderRange.setBackground("#0F172A");
+        linkHeaderRange.setFontColor("#FFFFFF");
+        linksSheet.setFrozenRows(1);
+      }
+
+      if (linkRows.length > 0) {
+        linksSheet.getRange(2, 1, linkRows.length, linkRows[0].length).setValues(linkRows);
+      }
+    }
+
     // 2. บันทึกประวัติลง Activity Log เมื่อมีรายการใหม่
     if (data.action === "append_log" && data.events && data.events.length > 0) {
       var logSheetName = "Activity Log";

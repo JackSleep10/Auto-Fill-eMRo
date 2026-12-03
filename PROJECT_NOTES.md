@@ -39,6 +39,20 @@
 
 ## 📜 2. ประวัติการแก้ไขและเหตุการณ์สำคัญ (Changelog & Incident History)
 
+### [2026-12-03] ยกระดับโครงสร้างและความปลอดภัยทั้งระบบ (4-Phase Full Audit Upgrade + Offline LAN)
+- **ความน่าเชื่อถือและ Concurrency (`P0`):**
+  - แยก Logic การล็อกอิน/2FA/จัดการป๊อปอัป eMRO ร่วมกันไว้ที่ `scraper/emro_auth.py` และใช้งานร่วมกันทั้งฝั่งเปิดใบงาน (`scraper/gse_wo_creator.py`) และฝั่งซิงก์คลัง (`project_inventory/inventory/emro_session.py`)
+  - ใช้ Atomic Write (`tmp -> os.replace`) สำหรับ `live_screen.jpg`, `last_batch_results.json`, `gse_master_list.csv`, และ `data/users.json`
+  - เพิ่ม Lock ป้องกันการกดเปิด Batch ซ้อน (HTTP 409) และเพิ่มปุ่ม **Stop Batch** (`POST /api/stop-batch`) พร้อมตรวจ PrimeFaces Growl Error ตั้งแต่รอบ Save แรกเพื่อป้องกันการสร้าง W/O ซ้ำ
+  - แก้บั๊ก Ad-Hoc CM ที่ถูกบังคับเติมคำว่า `"PM "` หน้า Description ของงาน `UNSCHED` และย้าย `sheet_url_sync.py` ไปใช้ `"action": "update_online_links"` บนแท็บ `"Online Links"` ใน `google_apps_script.js` เพื่อไม่ให้ทับ `Live Transactions`
+- **ความปลอดภัย (`P1`):**
+  - เข้ารหัสรหัสผ่านหน้าเว็บด้วย PBKDF2-SHA256 (`services/auth_store.py` + `data/users.json`), เพิ่ม Rate Limiting (5 ครั้งใน 300 วิ บล็อก 60 วิ -> HTTP 429), การป้องกัน CSRF แบบ Same-Origin บน API Mutating Endpoints, และ Response Security Headers (`nosniff`, `SAMEORIGIN`, `same-origin`)
+  - ย้าย Google Sheet IDs/URLs ทั้งหมดออกจากค่า Default ในโค้ดไปไว้ใน `.env` (`.env.example`) และบังคับ `/api/sync-master-sheet` กับ `/api/sync-online-url` เป็น `POST` เท่านั้น
+- **UI/UX, Offline LAN และสถาปัตยกรรม (`P2–P3`):**
+  - ดาวน์โหลด Tailwind CSS และ FontAwesome CSS/Webfonts มาเก็บไว้ใน `static/vendor/` สำหรับใช้งานแบบ Offline ในวง LAN พร้อมแยก JS ออกจาก HTML ไปยัง `static/js/common.js`, `work_orders.js`, `inventory.js`
+  - เพิ่มปุ่ม **Reset Browser**, มุมมอง Card/Table ในหน้า Inventory Search และ Transaction History, และ Adaptive Polling ตามการมองเห็นของแท็บ (`visibilitychange`)
+  - แยกโครงสร้าง Monolith `web_app.py` เป็น `routes/` (`auth.py`, `work_orders.py`, `inventory.py`) และ `services/` (`auth_store.py`, `master_service.py`, `batch_service.py`, `network_utils.py`), เคลียร์ไฟล์เก่า/debug ที่ไม่ใช้, และรวมชุดทดสอบ `unittest` ทั้งหมดไว้ใน `tests/`
+
 ### [2026-12-03] แก้ปัญหาเปิดใบงาน Batch ค้างที่ 0 รายการ, Timeout ตอน Login eMRO และ `web_app.log` ไม่บันทึก
 - **อาการที่พบ:**
   - ผู้ใช้สั่งเปิดใบงานชุด (Batch 9 รายการ ในชื่อ `TL248006`) แล้วระบบค้างนิ่งไม่เดินหน้า (`current_index: 0`, `is_running: true`) และไฟล์ `data/logs/web_app.log` ว่าง (`0` ไบต์)

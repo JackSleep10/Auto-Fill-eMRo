@@ -5,11 +5,11 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Optional, Callable
-import pyotp
 import requests
 from playwright.async_api import async_playwright, BrowserContext, Page
 
 from scraper.config import Config
+from scraper.emro_auth import check_error_banner, dismiss_any_popups, login_emro_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("GSEWorkOrderCreator")
@@ -53,12 +53,14 @@ class GSEWorkOrderCreator:
                 pass
 
     async def capture_live_screen(self, label: str = ""):
-        """Captures current screen and saves to live_screen.jpg for UI streaming."""
+        """Captures current screen and atomically swaps live_screen.jpg for UI streaming."""
         try:
             if self.page:
-                path = Path("data/screenshots/live_screen.jpg")
+                path = Config.SCREENSHOTS_DIR / "live_screen.jpg"
+                tmp_path = Config.SCREENSHOTS_DIR / "live_screen.tmp.jpg"
                 path.parent.mkdir(parents=True, exist_ok=True)
-                await self.page.screenshot(path=str(path), type="jpeg", quality=75)
+                await self.page.screenshot(path=str(tmp_path), type="jpeg", quality=75)
+                os.replace(tmp_path, path)
         except Exception:
             pass
 
@@ -107,299 +109,22 @@ class GSEWorkOrderCreator:
         if fallback_url and fallback_url != Config.EMRO_URL and fallback_url not in target_urls:
             target_urls.append(fallback_url)
 
-        login_opened = False
-        last_error = ""
-
-        for target_url in target_urls:
-            logger.info(f"[GSE Creator] Navigating to {target_url} (Target User: {user_upper})...")
-            try:
-                goto_resp = await self.page.goto(target_url, wait_until="load", timeout=30000)
-                await asyncio.sleep(2)
-
-                page_title = (await self.page.title()) or ""
-                status_code = goto_resp.status if goto_resp else 200
-
-                is_server_error = status_code >= 500
-                if not is_server_error:
-                    try:
-                        body_text = (await self.page.inner_text("body", timeout=1500)) or ""
-                        if "Bad gateway" in body_text or "Error code 502" in body_text or "Host Error" in body_text or "502 Bad Gateway" in page_title:
-                            is_server_error = True
-                    except Exception:
-                        pass
-
-                if is_server_error:
-                    logger.warning(f"[GSE Creator] {target_url} returned server error ({status_code} {page_title}). Trying alternate URL...")
-                    last_error = f"HTTP {status_code} Bad Gateway"
-                    continue
-
-                login_opened = True
-                break
-            except Exception as e:
-                logger.warning(f"[GSE Creator] Failed to navigate to {target_url}: {e}")
-                last_error = str(e)
-
-        if not login_opened:
-            shot_file = Config.SCREENSHOTS_DIR / f"login_failure_{user_upper}.png"
-            try:
-                await self.page.screenshot(path=str(shot_file))
-            except Exception:
-                pass
-            raise RuntimeError(
-                f"เซิร์ฟเวอร์ระบบ eMRO ของ Thai Lion Air ขัดข้องชั่วคราว ({last_error}) "
-                f"ไม่สามารถเปิดหน้าเว็บ eMRO ได้ในขณะนี้ กรุณารอสักครู่ให้ทางระบบ eMRO กลับมาทำงาน แล้วลองใหม่อีกครั้ง"
-            )
-
-        fav_locator = self.page.locator(':text("Favorites")').first
-        mfa_dlg = self.page.locator('#mainForm\\:MFADlg')
-        submit_btn = self.page.locator('#mainForm\\:j_idt169, button:has-text("Submit")').first
-
-        # Check if already logged in after navigation
-        if not await submit_btn.is_visible() and not await mfa_dlg.is_visible():
-            if await fav_locator.is_visible():
-                logger.info(f"[GSE Creator] Already logged in and on dashboard as {user_upper}.")
-                self.current_user = user_upper
-                return True
-
-        # Opportunistically accept cookie consent banner if present so it doesn't obscure buttons
-        try:
-            cookie_agree = self.page.locator('button:has-text("I agree")').first
-            if await cookie_agree.is_visible():
-                await cookie_agree.click(timeout=2000)
-                await asyncio.sleep(0.3)
-        except Exception:
-            pass
-
-        # Check for login submit button
-        if await submit_btn.is_visible():
-            logger.info(f"[GSE Creator] Login page detected. Authenticating as {user_upper}...")
-            user_input = self.page.locator("input[name*='user' i], input[id*='user' i], input[type='text']:visible").first
-            if await user_input.is_visible():
-                await user_input.fill("")
-                await user_input.fill(user_upper)
-                logger.info(f"[GSE Creator] Filled username: {user_upper}")
-
-            pass_input = self.page.locator('input[type="password"]').first
-            if await pass_input.is_visible():
-                p_val = cred.get("password") or Config.EMRO_PASSWORD
-                if p_val:
-                    await pass_input.fill("")
-                    await pass_input.fill(p_val)
-                    logger.info("[GSE Creator] Filled password from configuration.")
-                else:
-                    for _ in range(10):
-                        cur_p = await pass_input.input_value()
-                        if cur_p:
-                            break
-                        await asyncio.sleep(0.5)
-
-            await submit_btn.click()
-            logger.info("[GSE Creator] Clicked Submit. Waiting for 2FA dialog or dashboard...")
-            await self.capture_live_screen("login_submit")
-
-            # Wait up to 35 seconds dynamically for 2FA dialog, dashboard, or error
-            for _ in range(70):
-                await asyncio.sleep(0.5)
-                # Check error message
-                err_loc = self.page.locator('.ui-messages-error, .ui-growl-message, .ui-message-error, .ui-messages-error-detail').first
-                if await err_loc.is_visible():
-                    err_txt = await err_loc.inner_text()
-                    if err_txt and err_txt.strip():
-                        raise RuntimeError(f"eMRO login rejected for {user_upper}: {err_txt.strip()}")
-
-                if await mfa_dlg.is_visible():
-                    logger.info(f"[GSE Creator] 2FA dialog detected for {user_upper}.")
-                    break
-
-                if await fav_locator.is_visible():
-                    logger.info(f"[GSE Creator] Dashboard visible directly for {user_upper}.")
-                    break
-
-        async def _submit_2fa_if_needed():
-            if not await mfa_dlg.is_visible():
-                return
-            secret = cred.get("totp_secret") or Config.EMRO_TOTP_SECRET
-            if not secret:
-                raise ValueError(f"User {user_upper} has no TOTP 2FA secret configured.")
-            logger.info(f"[GSE Creator] 2FA required for user {user_upper}. Generating TOTP code...")
-            totp = pyotp.TOTP(secret)
-            code = totp.now()
-            logger.info(f"[GSE Creator] Generated TOTP code: {code}")
-            c1 = self.page.locator('#mainForm\\:code1_input')
-            await c1.wait_for(state="visible", timeout=10000)
-            await c1.click()
-            for digit in code:
-                await self.page.keyboard.press(digit)
-                await asyncio.sleep(0.12)
-            for i in range(1, 7):
-                await self.page.evaluate(
-                    f'() => {{ const h = document.getElementById("mainForm:code{i}_hinput"); if (h) h.value = "{code[i-1]}"; }}'
-                )
-            verify_btn = self.page.locator('#mainForm\\:j_idt163, button:has-text("Verify"), button:has-text("Submit")').first
-            await verify_btn.click()
-            logger.info("[GSE Creator] Submitted 2FA TOTP code. Waiting for dashboard to load...")
-            await self.capture_live_screen("login_2fa_submitted")
-
-            # Wait dynamically up to 30s for dashboard / Favorites
-            for _ in range(60):
-                await asyncio.sleep(0.5)
-                err_loc = self.page.locator('.ui-messages-error, .ui-growl-message, .ui-message-error, .ui-messages-error-detail').first
-                if await err_loc.is_visible():
-                    err_txt = await err_loc.inner_text()
-                    if err_txt and err_txt.strip():
-                        raise RuntimeError(f"eMRO 2FA verification rejected for {user_upper}: {err_txt.strip()}")
-                if await fav_locator.is_visible():
-                    break
-
-        # Check for 2FA dialog
-        await _submit_2fa_if_needed()
-
-        # Confirm user is actually logged in and on the dashboard
-        is_logged_in = False
-        for _ in range(12):
-            if await fav_locator.is_visible():
-                is_logged_in = True
-                break
-            if await mfa_dlg.is_visible():
-                logger.info(f"[GSE Creator] Late 2FA dialog detected for {user_upper}. Submitting TOTP...")
-                await _submit_2fa_if_needed()
-                if await fav_locator.is_visible():
-                    is_logged_in = True
-                    break
-            await asyncio.sleep(0.5)
-
-        if not is_logged_in:
-            await self.dismiss_any_popups()
-            if await fav_locator.is_visible():
-                is_logged_in = True
-
-        if not is_logged_in:
-            shot_file = Config.SCREENSHOTS_DIR / f"login_failure_{user_upper}.png"
-            try:
-                await self.page.screenshot(path=str(shot_file))
-            except Exception:
-                pass
-
-            err_detail = ""
-            try:
-                err_loc = self.page.locator('.ui-messages-error, .ui-growl-message, .ui-message-error, .ui-messages-error-detail').first
-                if await err_loc.is_visible():
-                    err_detail = (await err_loc.inner_text()).strip()
-            except Exception:
-                pass
-
-            if err_detail:
-                raise RuntimeError(f"เข้าสู่ระบบ eMRO ในชื่อ {user_upper} ไม่สำเร็จ: {err_detail}")
-            raise RuntimeError(f"เข้าสู่ระบบ eMRO ในชื่อ {user_upper} ไม่สำเร็จ: ไม่พบหน้า Dashboard (Favorites) หลังเข้าสู่ระบบ กรุณาตรวจสอบสถานะระบบ eMRO")
-
-        logger.info(f"[GSE Creator] Successfully logged in and verified to eMRO as {user_upper}.")
+        await login_emro_page(
+            page=self.page,
+            user_upper=user_upper,
+            password=cred.get("password") or Config.EMRO_PASSWORD,
+            totp_secret=cred.get("totp_secret") or Config.EMRO_TOTP_SECRET,
+            target_urls=target_urls,
+            screenshots_dir=Config.SCREENSHOTS_DIR,
+            on_capture=self.capture_live_screen,
+            log_prefix="[GSE Creator]",
+        )
         self.current_user = user_upper
         return True
 
     async def dismiss_any_popups(self) -> bool:
-        """
-        Checks for and dismisses any eMRO dialogs, confirmation alerts, or blocking modals.
-        Handling hierarchy per user instruction:
-        1. If close 'X' (ปุ่มกากบาท) exists on popup, click it first!
-        2. If no 'X' and popup has checkbox/radio options, tick 'NO' then click 'Submit'!
-        3. Fallback to OK, Yes, Close, Confirm, etc.
-        4. If modal overlay blocks pointer events, click any visible close or remove overlay.
-        """
-        dismissed = False
-        try:
-            # 1. Check for visible dialogs / modal windows
-            dialogs = self.page.locator("div.ui-dialog:visible, div[role='dialog']:visible, div[role='alertdialog']:visible")
-            count = await dialogs.count()
-            if count > 0:
-                for i in range(count):
-                    dlg = dialogs.nth(i)
-                    if not await dlg.is_visible():
-                        continue
-                    dlg_text = ""
-                    try:
-                        dlg_text = (await dlg.inner_text()).strip().replace("\n", " ")
-                    except Exception:
-                        pass
-                    logger.warning(f"[GSE Creator] Detected popup dialog: '{dlg_text[:120]}'")
-
-                    # Rule 1: First check for Close 'X' button (ปุ่มกากบาท)
-                    close_x = dlg.locator(
-                        "a.ui-dialog-titlebar-close, .ui-dialog-titlebar-close, .ui-icon-closethick, "
-                        "[class*='titlebar-close'], [class*='dialog-close'], [aria-label*='Close' i], "
-                        "button.ui-dialog-titlebar-close, .ui-dialog-titlebar-icon, span.ui-icon-close"
-                    ).first
-                    if await close_x.is_visible():
-                        logger.info("[GSE Creator] Found close 'X' button on popup. Clicking to dismiss...")
-                        await close_x.click()
-                        await asyncio.sleep(1)
-                        dismissed = True
-                        continue
-
-                    # Rule 2: If no 'X', check if there is a checkbox/radio option -> select 'NO' and click 'Submit'
-                    no_opts = dlg.locator(
-                        "div.ui-radiobutton:has-text('NO'), div.ui-radiobutton:has-text('No'), "
-                        "div.ui-selectbooleancheckbox:has-text('NO'), div.ui-selectbooleancheckbox:has-text('No'), "
-                        "label:text-is('NO'), label:text-is('No'), label:has-text('NO'), label:has-text('No'), "
-                        "td:has-text('NO') input, td:has-text('No') input, "
-                        "input[type='radio'][value*='N' i], input[type='checkbox'][value*='N' i], "
-                        ":text-matches('^\\s*NO\\s*$', 'i'), :text-matches('\\bNO\\b', 'i')"
-                    )
-                    if await no_opts.count() > 0:
-                        no_opt = no_opts.first
-                        if await no_opt.is_visible():
-                            logger.info("[GSE Creator] Found 'NO' checkbox/radio option. Ticking 'NO'...")
-                            await no_opt.click()
-                            await asyncio.sleep(0.5)
-
-                    submit_btn = dlg.locator(
-                        "button:has-text('Submit'), a:has-text('Submit'), "
-                        "button:has-text('SUBMIT'), a:has-text('SUBMIT'), "
-                        "input[type='submit'][value*='Submit' i], "
-                        "button:has-text('Confirm'), a:has-text('Confirm')"
-                    ).first
-                    if await submit_btn.is_visible():
-                        logger.info(f"[GSE Creator] Clicking 'Submit' button on popup: {submit_btn}")
-                        await submit_btn.click()
-                        await asyncio.sleep(1)
-                        dismissed = True
-                        continue
-
-                    # Rule 3: Fallback action buttons (OK, Yes, Close, ตกลง, ปิด)
-                    btn = dlg.locator("button:has-text('OK'), button:has-text('Yes'), button:has-text('Close'), button:has-text('ตกลง'), button:has-text('ปิด'), a:has-text('Close')").first
-                    if await btn.is_visible():
-                        logger.info(f"[GSE Creator] Dismissing dialog via button click: {btn}")
-                        await btn.click()
-                        await asyncio.sleep(1)
-                        dismissed = True
-                    else:
-                        await self.page.keyboard.press("Escape")
-                        await asyncio.sleep(0.5)
-                        dismissed = True
-
-            # 2. Check if a blocking overlay exists
-            overlay = self.page.locator("div.ui-widget-overlay:visible").first
-            if await overlay.is_visible():
-                logger.warning("[GSE Creator] Modal overlay still visible. Attempting to click any visible close button or clearing overlay...")
-                any_close = self.page.locator(
-                    "a.ui-dialog-titlebar-close:visible, .ui-dialog-titlebar-close:visible, .ui-icon-closethick:visible, "
-                    "button.ui-dialog-titlebar-close:visible"
-                ).first
-                if await any_close.is_visible():
-                    await any_close.click()
-                    await asyncio.sleep(1)
-                else:
-                    await self.page.keyboard.press("Escape")
-                    await asyncio.sleep(0.5)
-
-                # Clear overlay element via JS if still lingering so it doesn't freeze pointer events
-                try:
-                    await self.page.evaluate("() => { document.querySelectorAll('.ui-widget-overlay').forEach(el => el.remove()); }")
-                except Exception:
-                    pass
-        except Exception as e:
-            logger.warning(f"[GSE Creator] Exception while checking popups: {e}")
-
-        return dismissed
+        """Dismisses eMRO dialogs, confirmations, and lingering PrimeFaces overlays."""
+        return await dismiss_any_popups(self.page, log_prefix="[GSE Creator]")
 
     async def open_new_detail_tab(self) -> Page:
         """Navigates to Favorites -> GSE W/O -> Clicks '+ New Detail'."""
@@ -589,22 +314,25 @@ class GSEWorkOrderCreator:
                 else:
                     raise save_err
 
-            # Smart polling for generated W/O number (breaks immediately when value appears!)
+            # Smart polling for generated W/O number (up to 10s initial wait, aborts early on growl error)
             wo_inp = active_panel.locator("div[id$='_wo'] input[id$='_input']").first
             wo_val = ""
-            for _ in range(15):
+            growl_err = ""
+            for _ in range(50):
                 await asyncio.sleep(0.2)
                 await self.dismiss_any_popups()
+                growl_err = await check_error_banner(self.page)
+                if growl_err:
+                    logger.error(f"[GSE Creator] eMRO error banner after Save for {gse}: {growl_err}")
+                    break
                 if await wo_inp.is_visible():
                     wo_val = (await wo_inp.input_value()).strip()
                     if wo_val:
                         break
 
-            # Retry loop if W/O number empty (per user rule)
-            retry_count = 0
-            while not wo_val and retry_count < 3:
-                retry_count += 1
-                logger.warning(f"[GSE Creator] W/O number empty for {gse}, retrying #{retry_count}...")
+            # Single safe retry only when W/O number is empty and eMRO did not return an explicit error
+            if not wo_val and not growl_err:
+                logger.warning(f"[GSE Creator] W/O number empty after 10s for {gse}, retrying Save once...")
                 await self.dismiss_any_popups()
                 await gse_inp.click()
                 await gse_inp.fill(gse.strip().upper())
@@ -617,9 +345,16 @@ class GSEWorkOrderCreator:
                     await self.dismiss_any_popups()
                     if await save_btn.is_visible():
                         await save_btn.click(timeout=8000)
-                await asyncio.sleep(3)
-                await self.dismiss_any_popups()
-                wo_val = (await wo_inp.input_value() if await wo_inp.is_visible() else "").strip()
+                for _ in range(25):
+                    await asyncio.sleep(0.2)
+                    await self.dismiss_any_popups()
+                    growl_err = await check_error_banner(self.page)
+                    if growl_err:
+                        break
+                    if await wo_inp.is_visible():
+                        wo_val = (await wo_inp.input_value()).strip()
+                        if wo_val:
+                            break
 
             # Extract GSE S/N
             sn_inp = active_panel.locator("div[id$='_ac_sn'] input").first
@@ -642,9 +377,21 @@ class GSEWorkOrderCreator:
                 except Exception as tab_err:
                     logger.warning(f"[GSE Creator] Notice closing tab: {tab_err}")
             else:
-                result["error"] = "Failed to generate W/O number after retries."
-                logger.error(f"[GSE Creator] FAILED to generate W/O for {gse}")
+                result["error"] = (
+                    f"eMRO ปฏิเสธการบันทึกใบงาน: {growl_err}"
+                    if growl_err
+                    else "ไม่ได้รับเลข W/O จากระบบ eMRO หลังบันทึก"
+                )
+                logger.error(f"[GSE Creator] FAILED to generate W/O for {gse}: {result['error']}")
                 await self.capture_live_screen(f"fail_{gse}")
+                try:
+                    close_tab_btn = self.page.locator("ul.ui-tabs-nav li.ui-tabs-selected .ui-icon-close, ul.ui-tabview-nav li.ui-tabs-selected .ui-icon-close, li[aria-selected='true'] .ui-icon-close").first
+                    if await close_tab_btn.is_visible():
+                        await close_tab_btn.click()
+                        await asyncio.sleep(1)
+                        await self.dismiss_any_popups()
+                except Exception:
+                    pass
 
         except Exception as e:
             result["error"] = str(e)
@@ -667,7 +414,8 @@ class GSEWorkOrderCreator:
     async def create_batch_wo(
         self,
         items: List[Dict],
-        on_progress: Optional[Callable[[int, int, Dict], None]] = None
+        on_progress: Optional[Callable[[int, int, Dict], None]] = None,
+        should_stop: Optional[Callable[[], bool]] = None,
     ) -> List[Dict]:
         """
         Creates multiple GSE Work Orders in batch.
@@ -680,6 +428,10 @@ class GSEWorkOrderCreator:
         await self.ensure_logged_in()
 
         for idx, item in enumerate(items):
+            if should_stop and should_stop():
+                logger.warning(f"[GSE Creator] Batch cancelled by user before item {idx + 1}/{total}.")
+                break
+
             gse = item.get("gse", "")
             desc = item.get("description", "PM")
             prio = item.get("priority", "SCHED")
@@ -693,6 +445,10 @@ class GSEWorkOrderCreator:
                     on_progress(idx + 1, total, res)
                 except Exception as cb_err:
                     logger.warning(f"[GSE Creator] Progress callback error: {cb_err}")
+
+            if should_stop and should_stop():
+                logger.warning(f"[GSE Creator] Batch cancelled by user after item {idx + 1}/{total}.")
+                break
 
             # Small pause between creations to let eMRO session settle
             await asyncio.sleep(2)

@@ -60,7 +60,7 @@ def sync_online_url_to_sheet(cf_url: str, lan_ip: str = "172.21.1.111") -> bool:
     ]
 
     payload = {
-        "action": "update_live",
+        "action": "update_online_links",
         "headers": headers,
         "rows": rows
     }

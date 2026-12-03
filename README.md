@@ -1,116 +1,65 @@
-# eMRO Inventory Monitor & Dashboard Sync 🚀
+# GSE Work Order & DM01 Inventory Search (Unified Web App)
 
-ระบบดึงและ Monitor ข้อมูล **Inventory Transaction History** จาก eMRO (Location: **DM01**) แบบอัตโนมัติทุก 1 นาที ด้วย **Playwright Browser Automation** และ Sync ข้อมูลไปยัง **Google Sheets Dashboard** แบบ Real-time
+ระบบเปิดใบงานซ่อมบำรุง GSE (PM / CM) บน eMRO อัตโนมัติ พร้อมฐานข้อมูลค้นหาอะไหล่และประวัติการตัดจ่าย (`Inventory Search` & `Transaction History`) สำหรับ Location `DM01` ในเว็บแอปเดียว
 
-> 📖 **หมายเหตุการพัฒนา กฎระบบ และประวัติการแก้ไข:** ดูรายละเอียดได้ที่ [PROJECT_NOTES.md](file:///D:/Project%20dashboard/PROJECT_NOTES.md)
-
----
-
-## 🌟 ฟีเจอร์หลัก (Features)
-
-1. **รองรับ Authenticator (2FA):** 
-   - รันครั้งแรกด้วย `HEADLESS=false` หน้าต่างเบราว์เซอร์จะเปิดขึ้นมาให้คุณ Login และกรอก Authenticator (OTP) ด้วยตัวเอง
-   - ระบบจะบันทึก Session Cookie ไว้ในโฟลเดอร์ `data/browser_session` อัตโนมัติ
-   - ครั้งถัดไปสามารถรันเงียบๆ ในโหมด `HEADLESS=true` ได้เลยโดยไม่ต้อง Login ซ้ำ
-2. **Keep-Alive ป้องกัน Session Expired:**
-   - Polling ทุก 60 วินาที ช่วยรีเฟรช session ของ eMRO ตลอดเวลา ไม่โดนตัด Session Timeout (5-10 นาที)
-3. **ดึงข้อมูลครบ 27 ฟิลด์สำคัญ:**
-   - Transaction Type (ISSUED, INITIAL/RECEIVING, PO/RECEIVING, BIN/TRANSFER, RTS/WO)
-   - P/N, S/N, Batch, GRB, Vendor Lot
-   - Location (DM01), Bin, Condition, QTY
-   - Unit Cost, Secondary Cost, CUR EXC Rate
-   - A/C, W/O - S/O, Issued To, Issued To Name
-   - Order Type, Order NO, Line, Vendor/Customer, Vendor Name, Reference
-   - Transaction NO, Status, Created By, Created Date, Name, G/L, Defect Description
-4. **Change Detection:**
-   - ตรวจจับ Transaction ใหม่และแจ้งเตือนทันที
-   - บันทึกประวัติลงแผ่นงาน "Activity Log" ใน Google Sheets
-5. **Google Sheets Sync:**
-   - อัปเดตข้อมูลลงชีต `Live Transactions`
-   - สามารถเปิดดูและมอนิเตอร์ได้จากทั้งคอมพิวเตอร์และแอปมือถือ ฟรี 100%
+> ดูประวัติการเปลี่ยนแปลงและกฎการทำงานของระบบได้ที่ [PROJECT_NOTES.md](PROJECT_NOTES.md)
 
 ---
 
-## 📁 โครงสร้างโปรเจกต์ (Project Structure)
+## ฟีเจอร์หลัก (Features)
 
-```
-D:\Project dashboard\
-├── .env                          # ไฟล์ตั้งค่าระบบและ Credentials
-├── .env.example                  # ตัวอย่างไฟล์ตั้งค่า
-├── requirements.txt              # รายการ Python dependencies
-├── main.py                       # สคริปต์หลักสำหรับเริ่มทำงาน
-├── credentials.json              # Service Account Key สำหรับ Google Sheets (ถ้ามี)
-├── README.md                     # เอกสารแนะนำการใช้งาน
-│
+1. **GSE Work Order Automation (Batch PM & Ad-Hoc CM):**
+   - รองรับ Per-user Session Isolation ตามรหัสพนักงานพร้อม 2FA TOTP อัตโนมัติผ่าน `scraper/emro_auth.py`
+   - ปุ่ม **Stop Batch** หยุดงานคิวระหว่างรัน และปุ่ม **Reset Browser** บน Header
+   - แยก Google Sheets ชัดเจน: งาน `PM/SCHED` ส่งเข้า Monthly PM Sheet, งาน `CM/UNSCHED` ส่งเข้า Master Log Sheet
+2. **Inventory Search & Transaction History (`DM01`):**
+   - ซิงก์สต็อกและการตัดจ่ายจาก eMRO อัตโนมัติลง SQLite (WAL) พร้อมค้นหาแบบทันทีบน LAN
+   - รองรับทั้งมุมมอง **ตาราง (Table)** และ **การ์ด (Card)** พร้อมส่งออกเป็น Excel (`.xlsx`)
+3. **ความปลอดภัยและโหมด Offline LAN:**
+   - รหัสผ่านผู้ใช้เข้ารหัส PBKDF2 (`services/auth_store.py` + `data/users.json`) พร้อม Rate Limiting และการป้องกัน CSRF (Same-Origin)
+   - ดาวน์โหลด Tailwind CSS และ FontAwesome ไว้ใน `static/vendor/` เพื่อเปิดใช้งานในวง LAN แม้ไม่มีอินเทอร์เน็ต
+
+---
+
+## โครงสร้างโปรเจกต์ (Project Structure)
+
+```text
+├── web_app.py                  # Flask entrypoint (Waitress, Blueprints, Security Gate, Headers)
+├── start_gse_app.bat           # Launcher หลัก (Flask :8000 + Cloudflare Tunnel)
+├── .env / .env.example         # ตัวแปรสภาพแวดล้อม, รหัส eMRO, Webhook URLs, Master CSV URL
+├── routes/
+│   ├── auth.py                 # Login, Logout, /api/me, /api/health, Dashboard
+│   ├── work_orders.py          # /api/gse-master, /api/start-batch, /api/stop-batch, /api/history
+│   └── inventory.py            # /api/inv/* Search, Transactions, Changes, Refresh, Export Excel
+├── services/
+│   ├── auth_store.py           # PBKDF2 hashed credentials & LoginRateLimiter
+│   ├── master_service.py       # Atomic GSE Master CSV sync & PM description formatter
+│   ├── batch_service.py        # Thread-safe Playwright worker pool & Batch state/cancel
+│   └── network_utils.py        # LAN IP detection
 ├── scraper/
-│   ├── __init__.py
-│   ├── config.py                 # โหลดการตั้งค่าจาก .env
-│   ├── emro_scraper.py           # ตัวควบคุม Playwright และดึงข้อมูล eMRO
-│   ├── parser.py                 # ตัวแปลงข้อมูลตาราง HTML ของ PrimeFaces
-│   └── change_detector.py        # ตรวจจับ Transaction ใหม่และที่เปลี่ยนแปลง
-│
-├── sheets/
-│   ├── __init__.py
-│   └── google_sheets.py          # ตัวเชื่อมต่อและอัปเดต Google Sheets
-│
+│   ├── config.py               # Environment config loader
+│   ├── emro_auth.py            # Shared eMRO login, 2FA, and PrimeFaces popup dismissal
+│   ├── gse_wo_creator.py       # GSE W/O Playwright automation & Google Sheets webhooks
+│   ├── history_store.py        # Atomic W/O history JSON persistence
+│   └── sheet_url_sync.py       # Syncs Cloudflare/LAN URLs to "Online Links" tab
+├── project_inventory/inventory/# SQLite WAL store, transaction parser & background scheduler
+├── static/
+│   ├── js/                     # Modular frontend JS (common.js, work_orders.js, inventory.js)
+│   └── vendor/                 # Offline LAN Tailwind & FontAwesome CSS/webfonts
 ├── data/
-│   ├── browser_session/          # โฟลเดอร์เก็บ Session / Cookies หลังจาก Login
-│   ├── screenshots/              # รูปภาพจับหน้าจอเมื่อเกิดข้อผิดพลาด
-│   └── cache.json                # ข้อมูล Transaction ล่าสุดที่แคชไว้
-│
-└── scripts/
-    ├── install.ps1               # สคริปต์ติดตั้งสำหรับ PowerShell
-    └── run.ps1                   # สคริปต์เริ่มต้นรันระบบ
+│   ├── gse_dashboard.html      # Main unified UI
+│   ├── login.html              # Login UI
+│   └── users.json              # Local hashed user accounts (gitignored)
+└── tests/                      # Unified unittest test suite
 ```
 
 ---
 
-## 🛠️ ขั้นตอนการติดตั้งและการใช้งาน (Quick Start)
+## การเริ่มต้นใช้งานและการทดสอบ (Quick Start & Tests)
 
-### ขั้นตอนที่ 1: ตรวจสอบการตั้งค่าใน `.env`
-เปิดไฟล์ `D:\Project dashboard\.env` และตั้งค่าดังนี้:
-```env
-EMRO_URL=https://emro.lionair.com/emro/Home.trax
-MONITOR_LOCATION=DM01
-POLL_INTERVAL_SECONDS=60
-
-# สำหรับการรันครั้งแรก ให้เป็น false เพื่อเปิดหน้าต่างเบราว์เซอร์ให้กรอก Authenticator (2FA)
-HEADLESS=false
-
-# Google Sheets (ถ้ามี)
-GOOGLE_SHEET_ID=
-GOOGLE_CREDENTIALS_FILE=credentials.json
-```
-
-### ขั้นตอนที่ 2: เริ่มต้นการทำงานครั้งแรก
-เปิด PowerShell ในโฟลเดอร์นี้ แล้วรัน:
-```powershell
-.\scripts\run.ps1
-# หรือ
-python main.py
-```
-
-1. หน้าต่างเบราว์เซอร์ Chromium จะเปิดขึ้นมาอัตโนมัติ
-2. กรุณาทำการ **Login eMRO และยืนยัน Authenticator (2FA)** ให้เรียบร้อย
-3. เมื่อเข้าสู่ระบบเสร็จสิ้น ระบบจะตรวจจับและแจ้งว่า:
-   `[eMROScraper] Successfully authenticated and logged in! Session cookies saved.`
-4. ระบบจะเริ่มดึงข้อมูล Transaction ของ Location `DM01` ทุกๆ 60 วินาที
-
-### ขั้นตอนที่ 3: เปิดโหมดรันแบบเงียบ (Headless)
-หลังจากที่ Login ผ่านแล้วในครั้งแรก และมี Session ถูกบันทึกไว้ใน `data/browser_session` แล้ว:
-1. เปิดไฟล์ `.env`
-2. เปลี่ยนเป็น:
-   ```env
-   HEADLESS=true
+1. คัดลอก `.env.example` เป็น `.env` แล้วกรอกค่า `EMRO_USER_*`, `APPS_SCRIPT_URL`, `MASTER_SHEET_CSV_URL`, `FLASK_SECRET_KEY`, และ `WEB_USERS`
+2. ดับเบิลคลิก `start_gse_app.bat` เพื่อเปิดระบบ (เข้าใช้งานได้ที่ `http://localhost:8000` หรือผ่าน IP วง LAN)
+3. รันชุดทดสอบทั้งหมด:
+   ```powershell
+   .\.venv\Scripts\python.exe -m unittest discover -s tests -v
    ```
-3. รัน `python main.py` ได้เลย คราวนี้ระบบจะทำงานอยู่เบื้องหลังโดยไม่ต้องมีหน้าต่างเด้งขึ้นมากวนใจ!
-
----
-
-## 📊 การเชื่อมต่อ Google Sheets (ไม่บังคับ แต่แนะนำ)
-
-1. สร้าง Google Sheet ใหม่ แล้วคัดลอก Spreadsheet ID จาก URL:
-   `https://docs.google.com/spreadsheets/d/<SPREADSHEET_ID>/edit`
-2. สร้าง Google Cloud Service Account และดาวน์โหลดคีย์ JSON มาวางที่ `D:\Project dashboard\credentials.json`
-3. กดแชร์ (Share) Google Sheet นั้นให้กับ Email ของ Service Account (ให้สิทธิ์ Editor)
-4. ใส่ `GOOGLE_SHEET_ID` ลงใน `.env`

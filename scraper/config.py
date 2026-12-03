@@ -43,12 +43,13 @@ class Config:
     
     HEADLESS = os.getenv("HEADLESS", "false").lower() in ("true", "1", "yes")
     
-    # Google Sheets Apps Script Webhook URL
+    # Google Sheets Apps Script Webhook URLs & Sheet IDs (configured in .env)
     APPS_SCRIPT_URL = os.getenv("APPS_SCRIPT_URL", "")
-    SPREADSHEET_ID = os.getenv("SPREADSHEET_ID", "1luje0x1QXrhhucSvmO6h_k5Es91X8rCcJeP2Fet7uYs")
-    LOG_SPREADSHEET_ID = os.getenv("LOG_SPREADSHEET_ID", "1BdMWDX9anf2wD1_yLTH3S1LRBSuWCIKPAjKUOpPIrhA")
-    LOG_APPS_SCRIPT_URL = os.getenv("LOG_APPS_SCRIPT_URL", "https://script.google.com/macros/s/AKfycbyL9vjvTJn2nI84kGKYTTfMsmCTXB6JJbvLTkl-VhB-uBNtkMEKXHz7S-ulckCdg0z9/exec")
-    
+    SPREADSHEET_ID = os.getenv("SPREADSHEET_ID", "")
+    LOG_SPREADSHEET_ID = os.getenv("LOG_SPREADSHEET_ID", "")
+    LOG_APPS_SCRIPT_URL = os.getenv("LOG_APPS_SCRIPT_URL", "")
+    MASTER_SHEET_CSV_URL = os.getenv("MASTER_SHEET_CSV_URL", "")
+
     # Path configurations
     SESSION_DIR = BASE_DIR / "data" / "browser_session"
     SCREENSHOTS_DIR = BASE_DIR / "data" / "screenshots"

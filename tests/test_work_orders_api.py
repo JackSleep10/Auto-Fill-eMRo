@@ -1,0 +1,119 @@
+"""Unit tests for Work Orders API (CM vs PM formatting, batch lock/cancel, unlinked user guard)."""
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import web_app  # noqa: E402
+from scraper.config import Config  # noqa: E402
+from services import batch_service  # noqa: E402
+from services.master_service import format_pm_description  # noqa: E402
+
+
+class TestWorkOrdersAPI(unittest.TestCase):
+    def setUp(self):
+        self.orig_batch_state = {
+            k: (list(v) if isinstance(v, list) else v)
+            for k, v in batch_service.BATCH_STATE.items()
+        }
+        batch_service._BATCH_CANCEL.clear()
+        batch_service.BATCH_STATE["is_running"] = False
+        batch_service.BATCH_STATE["cancel_requested"] = False
+        self.client = web_app.app.test_client()
+
+    def tearDown(self):
+        batch_service._BATCH_CANCEL.clear()
+        batch_service.BATCH_STATE.clear()
+        batch_service.BATCH_STATE.update(self.orig_batch_state)
+
+    def _login(self, user="TL248006"):
+        with self.client.session_transaction() as sess:
+            sess["logged_in"] = True
+            sess["user"] = user
+
+    def test_format_pm_description(self):
+        self.assertEqual(format_pm_description("A"), "PM A")
+        self.assertEqual(format_pm_description("PMB"), "PM B")
+        self.assertEqual(format_pm_description("oct"), "PM OCT")
+        self.assertEqual(format_pm_description("PMOCT"), "PM OCT")
+        self.assertEqual(format_pm_description("HYDRAULIC LEAK"), "HYDRAULIC LEAK")
+
+    def test_create_single_cm_keeps_raw_description(self):
+        self._login("TL248006")
+        captured = {}
+
+        class FakeCreator:
+            async def ensure_logged_in(self, user=None):
+                return True
+
+            async def create_single_wo(self, gse, description, priority="SCHED", user=None):
+                captured["gse"] = gse
+                captured["description"] = description
+                captured["priority"] = priority
+                return {
+                    "success": True,
+                    "wo_number": "99001",
+                    "gse": gse,
+                    "sn": "SN-1",
+                    "priority": priority,
+                    "description": description,
+                    "user": user,
+                }
+
+        class FakeWorker:
+            def __init__(self):
+                import threading
+                self.lock = threading.Lock()
+
+            def get_creator(self):
+                return FakeCreator()
+
+            def run_coro(self, coro, timeout=120):
+                import asyncio
+                return asyncio.run(coro)
+
+        with patch.object(Config, "has_emro_account", return_value=True):
+            with patch.object(batch_service, "get_user_worker", return_value=FakeWorker()):
+                with patch.object(batch_service.GSEWorkOrderCreator, "sync_to_google_sheet") as mock_pm:
+                    with patch.object(batch_service.GSEWorkOrderCreator, "log_to_google_sheet") as mock_cm:
+                        with patch.object(batch_service, "append_history"):
+                            r = self.client.post(
+                                "/api/create-single",
+                                json={"gse": "TLM-TB-001", "description": "OCT", "priority": "UNSCHED"},
+                            )
+                            self.assertEqual(r.status_code, 200)
+                            # CM ("UNSCHED") must NOT rewrite "OCT" to "PM OCT"
+                            self.assertEqual(captured["description"], "OCT")
+                            self.assertEqual(captured["priority"], "UNSCHED")
+                            mock_pm.assert_not_called()
+                            mock_cm.assert_called_once()
+
+    def test_start_batch_conflict_when_already_running_and_stop_batch(self):
+        self._login("TL248006")
+        batch_service.BATCH_STATE["is_running"] = True
+        with patch.object(Config, "has_emro_account", return_value=True):
+            r = self.client.post(
+                "/api/start-batch",
+                json={"items": [{"gse": "TLM-TB-001", "description": "PM A", "priority": "SCHED"}]},
+            )
+            self.assertEqual(r.status_code, 409)
+
+        r_stop = self.client.post("/api/stop-batch")
+        self.assertEqual(r_stop.status_code, 200)
+        self.assertTrue(batch_service._BATCH_CANCEL.is_set())
+        self.assertTrue(r_stop.get_json()["state"]["cancel_requested"])
+
+    def test_unlinked_user_rejected_with_403(self):
+        self._login("TL186205")
+        with patch.object(Config, "has_emro_account", return_value=False):
+            r = self.client.post(
+                "/api/create-single",
+                json={"gse": "TLM-TB-001", "description": "TEST", "priority": "UNSCHED"},
+            )
+            self.assertEqual(r.status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()
