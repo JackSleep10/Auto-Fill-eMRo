@@ -161,6 +161,15 @@ class GSEWorkOrderCreator:
                 self.current_user = user_upper
                 return True
 
+        # Opportunistically accept cookie consent banner if present so it doesn't obscure buttons
+        try:
+            cookie_agree = self.page.locator('button:has-text("I agree")').first
+            if await cookie_agree.is_visible():
+                await cookie_agree.click(timeout=2000)
+                await asyncio.sleep(0.3)
+        except Exception:
+            pass
+
         # Check for login submit button
         if await submit_btn.is_visible():
             logger.info(f"[GSE Creator] Login page detected. Authenticating as {user_upper}...")
@@ -186,9 +195,10 @@ class GSEWorkOrderCreator:
 
             await submit_btn.click()
             logger.info("[GSE Creator] Clicked Submit. Waiting for 2FA dialog or dashboard...")
+            await self.capture_live_screen("login_submit")
 
-            # Wait up to 15 seconds dynamically for 2FA dialog, dashboard, or error
-            for _ in range(30):
+            # Wait up to 35 seconds dynamically for 2FA dialog, dashboard, or error
+            for _ in range(70):
                 await asyncio.sleep(0.5)
                 # Check error message
                 err_loc = self.page.locator('.ui-messages-error, .ui-growl-message, .ui-message-error, .ui-messages-error-detail').first
@@ -205,8 +215,9 @@ class GSEWorkOrderCreator:
                     logger.info(f"[GSE Creator] Dashboard visible directly for {user_upper}.")
                     break
 
-        # Check for 2FA dialog
-        if await mfa_dlg.is_visible():
+        async def _submit_2fa_if_needed():
+            if not await mfa_dlg.is_visible():
+                return
             secret = cred.get("totp_secret") or Config.EMRO_TOTP_SECRET
             if not secret:
                 raise ValueError(f"User {user_upper} has no TOTP 2FA secret configured.")
@@ -227,9 +238,10 @@ class GSEWorkOrderCreator:
             verify_btn = self.page.locator('#mainForm\\:j_idt163, button:has-text("Verify"), button:has-text("Submit")').first
             await verify_btn.click()
             logger.info("[GSE Creator] Submitted 2FA TOTP code. Waiting for dashboard to load...")
+            await self.capture_live_screen("login_2fa_submitted")
 
-            # Wait dynamically up to 20s for dashboard / Favorites
-            for _ in range(40):
+            # Wait dynamically up to 30s for dashboard / Favorites
+            for _ in range(60):
                 await asyncio.sleep(0.5)
                 err_loc = self.page.locator('.ui-messages-error, .ui-growl-message, .ui-message-error, .ui-messages-error-detail').first
                 if await err_loc.is_visible():
@@ -239,12 +251,21 @@ class GSEWorkOrderCreator:
                 if await fav_locator.is_visible():
                     break
 
+        # Check for 2FA dialog
+        await _submit_2fa_if_needed()
+
         # Confirm user is actually logged in and on the dashboard
         is_logged_in = False
         for _ in range(12):
             if await fav_locator.is_visible():
                 is_logged_in = True
                 break
+            if await mfa_dlg.is_visible():
+                logger.info(f"[GSE Creator] Late 2FA dialog detected for {user_upper}. Submitting TOTP...")
+                await _submit_2fa_if_needed()
+                if await fav_locator.is_visible():
+                    is_logged_in = True
+                    break
             await asyncio.sleep(0.5)
 
         if not is_logged_in:

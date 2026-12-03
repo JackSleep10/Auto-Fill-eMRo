@@ -1706,14 +1706,21 @@
         const state = await res.json();
 
         const badge = document.getElementById('statusBadge');
+        const progressSection = document.getElementById('progressSection');
+        const progressTitle = document.getElementById('progressTitle');
         if (state.is_running) {
           badge.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-rose-400 text-[10px]"></i><span class="text-rose-400 font-mono text-[11px]">Running (${state.current_index}/${state.total})</span>`;
-          document.getElementById('progressSection').classList.remove('hidden');
+          if (progressSection) progressSection.classList.remove('hidden');
 
           const pct = Math.round((state.current_index / (state.total || 1)) * 100);
           document.getElementById('progressBar').style.width = `${pct}%`;
           document.getElementById('progressPercent').innerText = `${pct}%`;
-          document.getElementById('progressTitle').innerText = `กำลังทำรายการที่ ${state.current_index}/${state.total}: ${state.current_gse}`;
+          if (progressTitle) {
+            progressTitle.className = 'text-sm font-medium text-zinc-100';
+            progressTitle.innerText = state.current_index > 0
+              ? `กำลังทำรายการที่ ${state.current_index}/${state.total}: ${state.current_gse || ''}`
+              : 'กำลังเชื่อมต่อ eMRO...';
+          }
 
           const liveImg = document.getElementById('liveScreenImg');
           if (liveImg) {
@@ -1721,6 +1728,13 @@
           }
         } else {
           badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span class="text-zinc-300 font-mono text-[11px]">Ready</span>`;
+          if (state.error) {
+            if (progressSection) progressSection.classList.remove('hidden');
+            if (progressTitle) {
+              progressTitle.className = 'text-sm font-medium text-rose-400';
+              progressTitle.innerText = `เกิดข้อผิดพลาด: ${state.error}`;
+            }
+          }
         }
 
         if (state.logs && state.logs.length > 0) {

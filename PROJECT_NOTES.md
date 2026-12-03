@@ -39,6 +39,20 @@
 
 ## 📜 2. ประวัติการแก้ไขและเหตุการณ์สำคัญ (Changelog & Incident History)
 
+### [2026-12-03] แก้ปัญหาเปิดใบงาน Batch ค้างที่ 0 รายการ, Timeout ตอน Login eMRO และ `web_app.log` ไม่บันทึก
+- **อาการที่พบ:**
+  - ผู้ใช้สั่งเปิดใบงานชุด (Batch 9 รายการ ในชื่อ `TL248006`) แล้วระบบค้างนิ่งไม่เดินหน้า (`current_index: 0`, `is_running: true`) และไฟล์ `data/logs/web_app.log` ว่าง (`0` ไบต์)
+- **สาเหตุ (Root Cause):**
+  1. **Batch Deadlock (`web_app.py`):** ใน `run_batch_thread` การเรียก `await WORKER.get_creator(...)` อยู่นอกบล็อก `try / finally` และ `_exec()` ไม่มี `try / except / finally` ทำให้เมื่อ `ensure_logged_in()` เกิด `RuntimeError` (หน้า Login eMRO หมุนรอนานเกิน 15 วินาที ตามภาพ `data/screenshots/login_failure_TL248006.png`) สถานะ `BATCH_STATE["is_running"]` จึงค้างเป็น `True` ตลอดไปและไม่แสดง Error บนหน้าเว็บ
+  2. **ระยะเวลารอ Login eMRO สั้นเกินไป (`scraper/gse_wo_creator.py`):** หลังคลิก `Submit` รอเพียง 15 วินาที ทำให้ PrimeFaces AJAX ที่ตอบช้าหลุดเข้า Exception ก่อนหน้าต่าง 2FA จะขึ้น
+  3. **File Logging ถูกกลบ (`web_app.py`):** `logging.basicConfig(...)` ถูกเรียกโดยโมดูลที่ import เข้ามาก่อนหน้า จึงต้องระบุ `force=True`
+- **การแก้ไข:**
+  1. ย้าย `WORKER.get_creator(...)` เข้าไปใน `try` ของ `_runner()`, ครอบ `_exec()` ด้วย `try / except / finally` เพื่อคืนค่า `BATCH_STATE["is_running"] = False` และบันทึก Error เสมอ รวมถึงรีเซ็ต `is_running` ใน `/api/reset-worker` และเปิด `logging.basicConfig(..., force=True)`
+  2. เพิ่มเวลารอหลังคลิก `Submit` จาก 15 เป็น **35 วินาที** และหลังกรอก 2FA เป็น **30 วินาที**, กดปิด Banner คุกกี้ (`I agree`) อัตโนมัติ, แยกฟังก์ชัน `_submit_2fa_if_needed()` รองรับกรณี dialog 2FA ขึ้นช้า และบันทึก Live Screen ระหว่างล็อกอิน
+  3. อัปเดต `checkBatchStatus()` ใน [data/gse_dashboard.html](file:///d:/Project%20Auto-fill-Emro/data/gse_dashboard.html) ให้แสดงข้อความ `กำลังเชื่อมต่อ eMRO...` ขณะเริ่มต้น และแสดงข้อความ Error สีแดงชัดเจนเมื่อหยุดทำงานผิดพลาด
+- **ผลการตรวจสอบ:**
+  - เพิ่ม Unit Test `test_run_batch_thread_resets_is_running_on_login_error` ใน [tests/test_inventory_api.py](file:///d:/Project%20Auto-fill-Emro/tests/test_inventory_api.py) และรัน `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` ผ่านครบ **21/21** รายการ
+
 ### [2026-11-24] รวมระบบ `project_inventory` (Inventory Search & Transaction History) เข้าเว็บหลักและเหลือไฟล์ `.bat` เพียงไฟล์เดียว
 - **ความต้องการของผู้ใช้:**
   - ดึงโค้ด `project_inventory/` จาก `origin/main` แล้วนำมารวมเข้ากับระบบหลัก (`web_app.py` + แท็บ Navbar) พร้อมให้กดเปิดใช้งานด้วยไฟล์ `.bat` เพียงไฟล์เดียว

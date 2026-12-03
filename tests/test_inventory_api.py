@@ -369,5 +369,37 @@ class TestUnifiedInventorySearchAPI(unittest.TestCase):
         self.assertEqual(wb_tx.active.cell(2, 3).value, "BOSNY-RED")
 
 
+class TestBatchErrorHandling(unittest.TestCase):
+    def setUp(self):
+        self.orig_batch_state = {
+            k: (list(v) if isinstance(v, list) else v)
+            for k, v in web_app.BATCH_STATE.items()
+        }
+
+    def tearDown(self):
+        web_app.BATCH_STATE.clear()
+        web_app.BATCH_STATE.update(self.orig_batch_state)
+
+    def test_run_batch_thread_resets_is_running_on_login_error(self):
+        import time
+
+        async def _boom(*args, **kwargs):
+            raise RuntimeError("Mock eMRO login timeout")
+
+        with patch.object(web_app.WORKER, "get_creator", side_effect=_boom):
+            with patch.object(web_app, "save_batch_results"):
+                web_app.run_batch_thread(
+                    [{"gse": "TLM-BC-141", "description": "PM DEC", "priority": "SCHED"}],
+                    user="TL248006",
+                )
+                deadline = time.time() + 5.0
+                while web_app.BATCH_STATE["is_running"] and time.time() < deadline:
+                    time.sleep(0.05)
+
+        self.assertFalse(web_app.BATCH_STATE["is_running"])
+        self.assertIn("Mock eMRO login timeout", web_app.BATCH_STATE["error"])
+        self.assertTrue(any("Mock eMRO login timeout" in l for l in web_app.BATCH_STATE["logs"]))
+
+
 if __name__ == "__main__":
     unittest.main()

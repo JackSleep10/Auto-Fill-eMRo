@@ -53,7 +53,7 @@ _LOG_DIR = Config.BASE_DIR / "data" / "logs"
 _LOG_DIR.mkdir(parents=True, exist_ok=True)
 _file_handler = RotatingFileHandler(_LOG_DIR / "web_app.log", maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8")
 _file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
-logging.basicConfig(level=logging.INFO, handlers=[_file_handler])
+logging.basicConfig(level=logging.INFO, handlers=[_file_handler], force=True)
 logger = logging.getLogger("GSEWebApp")
 
 # Work from the project folder regardless of where the app was launched from
@@ -280,8 +280,9 @@ def run_batch_thread(items, user: str):
     log_batch(f"Starting batch task for {len(items)} work orders (User: {user})...")
 
     async def _runner():
-        creator = await WORKER.get_creator(user=user, slow_mo=100)
         try:
+            log_batch(f"Connecting to eMRO as {user}...")
+            creator = await WORKER.get_creator(user=user, slow_mo=100)
             for idx, itm in enumerate(items):
                 BATCH_STATE["current_index"] = idx + 1
                 gse_val = str(itm.get("gse", "")).strip().upper()
@@ -343,9 +344,17 @@ def run_batch_thread(items, user: str):
             BATCH_STATE["is_running"] = False
 
     def _exec():
-        with WORKER.lock:
-            timeout_sec = max(300, len(items) * 120)
-            WORKER.run_coro(_runner(), timeout=timeout_sec)
+        try:
+            with WORKER.lock:
+                timeout_sec = max(300, len(items) * 120)
+                WORKER.run_coro(_runner(), timeout=timeout_sec)
+        except Exception as e:
+            logger.exception("Error in batch worker execution")
+            if not BATCH_STATE["error"]:
+                BATCH_STATE["error"] = str(e) or type(e).__name__
+            log_batch(f"ERROR: {BATCH_STATE['error']}")
+        finally:
+            BATCH_STATE["is_running"] = False
 
     threading.Thread(target=_exec, daemon=True).start()
 
@@ -619,8 +628,11 @@ def create_single():
 
 @app.route("/api/reset-worker", methods=["POST"])
 def reset_worker():
-    with WORKER.lock:
-        WORKER.run_coro(WORKER.close(), timeout=15)
+    try:
+        with WORKER.lock:
+            WORKER.run_coro(WORKER.close(), timeout=15)
+    finally:
+        BATCH_STATE["is_running"] = False
     return jsonify({"success": True, "message": "Worker browser reset successfully."})
 
 @app.route("/api/init-log-sheet", methods=["POST"])
