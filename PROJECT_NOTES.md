@@ -40,6 +40,9 @@
 
 ## 📜 2. ประวัติการแก้ไขและเหตุการณ์สำคัญ (Changelog & Incident History)
 
+### [2026-12-04] ปรับปุ่มคัดลอกในแท็บประวัติให้คัดลอก `GSE Description W/O`
+- ปรับ `copyHistoryWoNumbers()` ใน `static/js/work_orders.js` และปุ่มบนแท็บประวัติใบงานใน `data/gse_dashboard.html` ให้คัดลอกรูปแบบ `<รหัสอุปกรณ์> <Description> <เลข W/O>` (เช่น `TLM-CB-029 PM A 2393639`)
+
 ### [2026-12-04] ยกเลิกการส่ง W/O ลง Google Sheets ทั้งหมด (เก็บประวัติในระบบ + คัดลอก/Export Excel เท่านั้น)
 - ลบการเรียก `sync_to_google_sheet`, `log_to_google_sheet`, และ `init_log_sheet_headers` ออกจาก `services/batch_service.py` และ `scraper/gse_wo_creator.py`
 - ลบ Route `/api/sync-sheets`, `/api/init-log-sheet` ใน `routes/work_orders.py` และปุ่ม `ส่งเข้า Sheets` ใน `data/gse_dashboard.html` / `static/js/work_orders.js` เพื่อป้องกันไม่ให้ระบบอัปเดตชีต W/O ใดๆ ทั้งสิ้น

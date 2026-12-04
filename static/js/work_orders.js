@@ -1203,11 +1203,17 @@ function setHistoryViewMode(mode) {
 }
 
 function copyHistoryWoNumbers() {
-  const numbers = allHistoryItems.map(r => r.wo_number).filter(Boolean);
-  if (numbers.length === 0) {
+  const valid = allHistoryItems.filter(r => r && r.wo_number);
+  if (valid.length === 0) {
     alert("ไม่มีเลข W/O ในรายการ");
     return;
   }
-  copyText(numbers.join('\n'));
-  showCopyToast(`คัดลอกเลข W/O ทั้งหมด ${numbers.length} รายการแล้ว`);
+  const lines = valid.map(r => {
+    const gse = (r.gse || '').trim();
+    const desc = (r.description || '').trim();
+    const wo = (r.wo_number || '').trim();
+    return [gse, desc, wo].filter(Boolean).join(' ');
+  });
+  copyText(lines.join('\n'));
+  showCopyToast(`คัดลอก ${valid.length} รายการ (GSE / Desc / W/O) แล้ว`);
 }
