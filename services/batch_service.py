@@ -274,21 +274,6 @@ def run_batch_worker(items_to_process: List[Dict], user: str) -> None:
             batch_timeout = max(300, total * 120)
             worker.run_coro(_run_items(), timeout=batch_timeout)
 
-            pm_results = [r for r in results if r.get("success") and (r.get("priority") or "").upper() in ("SCHED", "PM")]
-            cm_results = [r for r in results if r.get("success") and (r.get("priority") or "").upper() not in ("SCHED", "PM")]
-
-            if pm_results:
-                log_batch("Syncing PM results to Monthly PM Tracking Sheet...")
-                GSEWorkOrderCreator.sync_to_google_sheet(pm_results)
-                log_batch("Monthly PM Sheet sync completed!")
-
-            if cm_results:
-                log_batch("Syncing CM results to Master Log Sheet...")
-                for r in cm_results:
-                    r["user"] = u
-                GSEWorkOrderCreator.log_to_google_sheet(cm_results)
-                log_batch("Master Log Sheet sync completed!")
-
             if _BATCH_CANCEL.is_set():
                 msg = f"หยุด Batch ตามคำสั่งแล้ว (ดำเนินการเสร็จ {len(results)}/{total} รายการ)"
                 with _BATCH_LOCK:
@@ -410,10 +395,6 @@ def create_single_wo_job(user: str, gse: str, desc: str, raw_prio: str) -> Tuple
             )
         res["user"] = u
         if res.get("success"):
-            if prio in ("SCHED", "PM"):
-                GSEWorkOrderCreator.sync_to_google_sheet([res])
-            else:
-                GSEWorkOrderCreator.log_to_google_sheet([res])
             append_history([res])
         return res, 200 if res.get("success") else 500
     except Exception as e:

@@ -7,7 +7,6 @@ from datetime import datetime
 from flask import Blueprint, jsonify, request, send_file, session
 
 from scraper.config import Config
-from scraper.gse_wo_creator import GSEWorkOrderCreator
 from scraper.history_store import load_history
 from scraper.sheet_url_sync import sync_online_url_to_sheet
 from services.batch_service import (
@@ -175,15 +174,6 @@ def reset_worker():
     return jsonify({"success": True, "message": "Worker browser reset successfully."})
 
 
-@work_orders_bp.route("/api/init-log-sheet", methods=["POST"])
-def init_log_sheet():
-    success = GSEWorkOrderCreator.init_log_sheet_headers()
-    return jsonify({
-        "success": success,
-        "message": "Headers initialized on Master Log Sheet" if success else "Failed to initialize headers",
-    })
-
-
 @work_orders_bp.route("/api/sync-online-url", methods=["POST"])
 def api_sync_online_url():
     cf_url = ""
@@ -208,19 +198,6 @@ def api_sync_online_url():
         "lan_ip": lan_ip,
         "message": "Online URL synced to Google Sheet successfully!" if ok else "Failed to sync to Google Sheet",
     })
-
-
-@work_orders_bp.route("/api/sync-sheets", methods=["POST"])
-def sync_sheets():
-    data = request.get_json(silent=True) or {}
-    items = data.get("items", [])
-    if not items:
-        items = get_batch_state_snapshot().get("results", [])
-    if not items:
-        return jsonify({"success": False, "message": "No items to sync."}), 400
-
-    ok = GSEWorkOrderCreator.sync_to_google_sheet(items)
-    return jsonify({"success": ok})
 
 
 @work_orders_bp.route("/api/history")

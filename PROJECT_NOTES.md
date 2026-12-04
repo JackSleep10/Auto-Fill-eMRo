@@ -25,12 +25,13 @@
    - eMRO มีข้อจำกัดเปิดได้ไม่เกิน 9–10 แท็บ
    - ทุกครั้งที่เปิดใบงานสำเร็จ ระบบต้องสั่งปิดแท็บ Detail นั้นทันที เพื่อไม่ให้เกิดปัญหาสะสมจนหน้าจอเต็ม
 
-5. **การส่งข้อมูลเข้า Google Sheets (Async Sync Rule)**
-   - ต้องส่งข้อมูลทาง Background Thread เสมอ เพื่อให้หน้าเว็บส่งผลลัพธ์ W/O ให้ผู้ใช้เห็นทันที โดยไม่ต้องรอ Network Round-Trip ของ Google Sheets
+5. **การบันทึกผล W/O (Local Only — งดอัปเดตลง Google Sheets ใบงานอัตโนมัติ)**
+   - **คำสั่งล่าสุด (2026-12-04):** ยกเลิกการส่งข้อมูล W/O (ทั้ง PM และ CM) ลง Google Sheets อัตโนมัติทั้งหมดแล้ว เพื่อไม่ให้ไปแก้ไข/เขียนทับชีตติดตามงานของทีม
+   - ประวัติ W/O ที่เปิดทั้งหมดจะถูกบันทึกไว้ในเครื่อง (`data/work_order_history.json`) และสามารถคัดลอก 3 คอลัมน์ หรือ Export เป็น Excel (`.xlsx`) ไปวางเองได้ตามต้องการ
 
-6. **การแยกการบันทึกข้อมูล Sheet (Sheet Separation & Audit Policy)**
-   - **Monthly PM Tracking Sheet (`1luje0x1QX...`):** กำหนดสำหรับงาน **PM ตามรอบเดือนเท่านั้น** บันทึกเฉพาะงาน PM จากหน้าเปิดใบงานชุด (Batch PM) ห้ามนำรายการ CM (แจ้งซ่อมด่วน) ไปบันทึกปะปนเด็ดขาด
-   - **Master W/O Log Sheet (`1BdMWDX9...`):** หรือ **sheet บันทึกข้อมูล W/O** สำหรับบันทึก **รายการแจ้งซ่อมด่วน (CM) เท่านั้น** โดยงานจากหน้าเปิดใบ PM หลายใบจะไม่ถูกนำมาลงใน Sheet นี้ เพื่อป้องกันไม่ให้ข้อมูลงาน PM รายเดือนไปปะปนกับบันทึกการแจ้งซ่อมด่วน
+6. **การแยกและจำกัดสิทธิ์ Google Sheets (Read-only Master & Online Links Only)**
+   - ระบบอ่านฐานข้อมูล GSE Master List แบบ **Read-only CSV** (`MASTER_SHEET_CSV_URL`) เท่านั้น
+   - ส่วนการส่งลิงก์ Cloudflare/LAN (`sheet_url_sync.py`) จะเขียนลงเฉพาะแท็บ `"Online Links"` เท่านั้น
 
 7. **การบันทึกและอัปเดตโค้ดขึ้น GitHub อัตโนมัติ (Auto Commit & Push Rule)**
    - ทุกครั้งที่มีการแก้ไขงาน ปรับปรุงฟีเจอร์ หรือแก้ไขบั๊กในระบบ ต้องทำการ `git add`, `git commit` และ `git push` ขึ้น GitHub Repository (`https://github.com/JackSleep10/Auto-Fill-eMRo.git` บน branch `main`) เสมอ
@@ -38,6 +39,10 @@
 ---
 
 ## 📜 2. ประวัติการแก้ไขและเหตุการณ์สำคัญ (Changelog & Incident History)
+
+### [2026-12-04] ยกเลิกการส่ง W/O ลง Google Sheets ทั้งหมด (เก็บประวัติในระบบ + คัดลอก/Export Excel เท่านั้น)
+- ลบการเรียก `sync_to_google_sheet`, `log_to_google_sheet`, และ `init_log_sheet_headers` ออกจาก `services/batch_service.py` และ `scraper/gse_wo_creator.py`
+- ลบ Route `/api/sync-sheets`, `/api/init-log-sheet` ใน `routes/work_orders.py` และปุ่ม `ส่งเข้า Sheets` ใน `data/gse_dashboard.html` / `static/js/work_orders.js` เพื่อป้องกันไม่ให้ระบบอัปเดตชีต W/O ใดๆ ทั้งสิ้น
 
 ### [2026-12-04] รองรับ Multi-Mirror eMRO (`lionairthai.com` / `malindoair.com` / `lionair.com`) พร้อมปุ่มสลับเว็บบน Header
 - เพิ่มรายชื่อโดเมนสำรองหลายตัว (`emro.lionairthai.com`, `emro.malindoair.com`, `emro.lionair.com`) ใน `scraper/config.py` (`EMRO_URLS`) และ `.env` พร้อม Failover อัตโนมัติทั้งฝั่งเปิดใบงาน (`GSEWorkOrderCreator`) และฝั่งซิงก์คลัง (`EmroSession`)

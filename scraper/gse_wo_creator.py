@@ -6,7 +6,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Optional, Callable
 from urllib.parse import urlparse
-import requests
 from playwright.async_api import async_playwright, BrowserContext, Page
 
 from scraper.config import Config
@@ -452,101 +451,3 @@ class GSEWorkOrderCreator:
             await asyncio.sleep(2)
 
         return results
-
-    @staticmethod
-    def sync_to_google_sheet(results: List[Dict]) -> bool:
-        """Sends created PM W/O records strictly to Monthly PM Tracking Sheet."""
-        from dotenv import load_dotenv
-        load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
-        url = os.getenv("APPS_SCRIPT_URL", Config.APPS_SCRIPT_URL)
-        if not url:
-            logger.warning("[GSE Creator] APPS_SCRIPT_URL not configured.")
-            return False
-
-        # Rule: Only PM / Scheduled work orders go to the monthly PM tracking sheet
-        pm_items = [r for r in results if (r.get("priority") or "").upper() in ("SCHED", "PM")]
-        if not pm_items:
-            logger.info("[GSE Creator] No PM items to sync to Monthly PM Tracking Sheet. (CM is logged separately)")
-            return True
-
-        try:
-            target_id = os.getenv("SPREADSHEET_ID", Config.SPREADSHEET_ID)
-            payload = {
-                "action": "append_gse_wo",
-                "target_spreadsheet_id": target_id,
-                "items": pm_items
-            }
-            logger.info(f"[GSE Creator] Syncing {len(pm_items)} PM items to Monthly Tracking Sheet ({target_id})...")
-            resp = requests.post(url, json=payload, timeout=35)
-            if resp.status_code == 200:
-                logger.info("[GSE Creator] Monthly PM Tracking Sheet sync completed successfully!")
-                return True
-            else:
-                logger.error(f"[GSE Creator] PM Sheet sync returned status {resp.status_code}: {resp.text}")
-                return False
-        except Exception as e:
-            logger.exception(f"[GSE Creator] Error syncing PM items to Google Sheets: {e}")
-            return False
-
-    @staticmethod
-    def log_to_google_sheet(results: List[Dict]) -> bool:
-        """Sends created W/O records (excluding PM) to Master Audit Log Sheet."""
-        from dotenv import load_dotenv
-        load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
-        url = os.getenv("LOG_APPS_SCRIPT_URL", Config.LOG_APPS_SCRIPT_URL) or os.getenv("APPS_SCRIPT_URL", Config.APPS_SCRIPT_URL)
-        if not url:
-            logger.warning("[GSE Creator] LOG_APPS_SCRIPT_URL not configured.")
-            return False
-
-        # Also persist to local history file (dedup, locked, atomic)
-        try:
-            from scraper.history_store import append_history
-            append_history(results)
-        except Exception as e:
-            logger.exception(f"[GSE Creator] Failed to save local W/O history: {e}")
-
-        # Rule: Exclude PM / Scheduled work orders from sheet บันทึกข้อมูล W/O (Master Log Sheet is strictly for CM/Unscheduled)
-        cm_items = [r for r in results if (r.get("priority") or "").upper() not in ("SCHED", "PM")]
-        if not cm_items:
-            logger.info("[GSE Creator] No CM items to send to Master Log Sheet (PM items excluded from บันทึกข้อมูล W/O).")
-            return True
-
-        try:
-            log_id = os.getenv("LOG_SPREADSHEET_ID", Config.LOG_SPREADSHEET_ID)
-            payload = {
-                "action": "append_wo_log",
-                "target_spreadsheet_id": log_id,
-                "items": cm_items
-            }
-            logger.info(f"[GSE Creator] Logging {len(cm_items)} W/O records to Master Log Sheet ({log_id})...")
-            resp = requests.post(url, json=payload, timeout=35)
-            if resp.status_code == 200:
-                logger.info("[GSE Creator] Master W/O Log Sheet sync completed successfully!")
-                return True
-            else:
-                logger.error(f"[GSE Creator] Master Log sync returned status {resp.status_code}: {resp.text}")
-                return False
-        except Exception as e:
-            logger.exception(f"[GSE Creator] Error logging to Master Log Sheet: {e}")
-            return False
-
-    @staticmethod
-    def init_log_sheet_headers() -> bool:
-        """Initializes header columns and styling in Master Log Sheet."""
-        from dotenv import load_dotenv
-        load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
-        url = os.getenv("LOG_APPS_SCRIPT_URL", Config.LOG_APPS_SCRIPT_URL) or os.getenv("APPS_SCRIPT_URL", Config.APPS_SCRIPT_URL)
-        if not url:
-            return False
-        try:
-            log_id = os.getenv("LOG_SPREADSHEET_ID", Config.LOG_SPREADSHEET_ID)
-            payload = {
-                "action": "init_wo_log_headers",
-                "target_spreadsheet_id": log_id
-            }
-            logger.info(f"[GSE Creator] Initializing headers on Master Log Sheet ({log_id})...")
-            resp = requests.post(url, json=payload, timeout=35)
-            return resp.status_code == 200
-        except Exception as e:
-            logger.exception(f"[GSE Creator] Error initializing log sheet headers: {e}")
-            return False

@@ -79,19 +79,18 @@ class TestWorkOrdersAPI(unittest.TestCase):
 
         with patch.object(Config, "has_emro_account", return_value=True):
             with patch.object(batch_service, "get_user_worker", return_value=FakeWorker()):
-                with patch.object(batch_service.GSEWorkOrderCreator, "sync_to_google_sheet") as mock_pm:
-                    with patch.object(batch_service.GSEWorkOrderCreator, "log_to_google_sheet") as mock_cm:
-                        with patch.object(batch_service, "append_history"):
-                            r = self.client.post(
-                                "/api/create-single",
-                                json={"gse": "TLM-TB-001", "description": "OCT", "priority": "UNSCHED"},
-                            )
-                            self.assertEqual(r.status_code, 200)
-                            # CM ("UNSCHED") must NOT rewrite "OCT" to "PM OCT"
-                            self.assertEqual(captured["description"], "OCT")
-                            self.assertEqual(captured["priority"], "UNSCHED")
-                            mock_pm.assert_not_called()
-                            mock_cm.assert_called_once()
+                with patch("requests.post") as mock_post:
+                    with patch.object(batch_service, "append_history") as mock_hist:
+                        r = self.client.post(
+                            "/api/create-single",
+                            json={"gse": "TLM-TB-001", "description": "OCT", "priority": "UNSCHED"},
+                        )
+                        self.assertEqual(r.status_code, 200)
+                        # CM ("UNSCHED") must NOT rewrite "OCT" to "PM OCT"
+                        self.assertEqual(captured["description"], "OCT")
+                        self.assertEqual(captured["priority"], "UNSCHED")
+                        mock_post.assert_not_called()
+                        mock_hist.assert_called_once()
 
     def test_start_batch_conflict_when_already_running_and_stop_batch(self):
         self._login("TL248006")

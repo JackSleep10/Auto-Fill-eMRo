@@ -656,28 +656,6 @@ function copyAllWoNumbers() {
   copyText(numbers);
 }
 
-async function syncToSheetsNow() {
-  if (completedResults.length === 0) {
-    alert('ไม่มีรายการใบงานให้ส่ง');
-    return;
-  }
-  try {
-    const res = await fetch('/api/sync-sheets', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: completedResults })
-    });
-    const data = await res.json();
-    if (data.success) {
-      showCopyToast('ส่งข้อมูลเข้า Google Sheets สำเร็จ');
-    } else {
-      alert('Sync Failed: ' + data.message);
-    }
-  } catch (e) {
-    alert('Sync Error: ' + e);
-  }
-}
-
 // Single Ad-Hoc W/O
 function setAdhocDesc(desc) {
   const el = document.getElementById('adhocDesc');
