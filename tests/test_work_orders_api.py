@@ -107,6 +107,37 @@ class TestWorkOrdersAPI(unittest.TestCase):
         self.assertTrue(batch_service._BATCH_CANCEL.is_set())
         self.assertTrue(r_stop.get_json()["state"]["cancel_requested"])
 
+    def test_start_batch_cm_preserves_raw_descriptions(self):
+        self._login("TL248006")
+        captured = {}
+
+        def _fake_thread(target, args, name=None, daemon=None):
+            captured["items"] = args[0]
+
+            class _Noop:
+                def start(self):
+                    return None
+
+            return _Noop()
+
+        with patch.object(Config, "has_emro_account", return_value=True):
+            with patch("services.batch_service.threading.Thread", side_effect=_fake_thread):
+                r = self.client.post(
+                    "/api/start-batch",
+                    json={
+                        "items": [
+                            {"gse": "TLM-CB-001", "description": "CAN'T START", "priority": "UNSCHED"},
+                            {"gse": "TLM-TB-048", "description": "OCT", "priority": "CM"},
+                        ]
+                    },
+                )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(captured["items"]), 2)
+        self.assertEqual(captured["items"][0]["priority"], "UNSCHED")
+        self.assertEqual(captured["items"][0]["description"], "CAN'T START")
+        self.assertEqual(captured["items"][1]["priority"], "UNSCHED")
+        self.assertEqual(captured["items"][1]["description"], "OCT")
+
     def test_unlinked_user_rejected_with_403(self):
         self._login("TL186205")
         with patch.object(Config, "has_emro_account", return_value=False):

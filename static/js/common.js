@@ -1,10 +1,13 @@
 // Shared state & adaptive polling across Work Orders and Inventory tabs
 let queueItems = [];
+let cmQueueItems = [];
 let completedResults = [];
 let allMasterList = [];
 let activeCategoryFilter = '';
 let activeStatusFilter = '';
+let activeBatchTab = 'batch';
 let queueViewMode = (window.innerWidth < 768) ? 'card' : 'table';
+let cmQueueViewMode = (window.innerWidth < 768) ? 'card' : 'table';
 let resultsViewMode = (window.innerWidth < 768) ? 'card' : 'table';
 let masterViewMode = (window.innerWidth < 768) ? 'card' : 'table';
 let historyViewMode = (window.innerWidth < 768) ? 'card' : 'table';
@@ -57,6 +60,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   runInvSearch();
 
   if (typeof setQueueViewMode === 'function') setQueueViewMode(queueViewMode);
+  if (typeof setCmQueueViewMode === 'function') setCmQueueViewMode(cmQueueViewMode);
   if (typeof setResultsViewMode === 'function') setResultsViewMode(resultsViewMode);
   if (typeof setMasterViewMode === 'function') setMasterViewMode(masterViewMode);
   if (typeof setHistoryViewMode === 'function') setHistoryViewMode(historyViewMode);

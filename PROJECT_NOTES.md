@@ -40,6 +40,9 @@
 
 ## 📜 2. ประวัติการแก้ไขและเหตุการณ์สำคัญ (Changelog & Incident History)
 
+### [2026-12-04] เพิ่มระบบเปิดใบงานแจ้งซ่อมหลายใบพร้อมกัน (Batch CM) ในแท็บแจ้งซ่อม
+- ปรับแท็บ `แจ้งซ่อมด่วน (Ad-Hoc CM)` ใน `data/gse_dashboard.html` เป็น 2 คอลัมน์เหมือนหน้า Batch PM เพิ่มปุ่ม `+ เพิ่มเข้าคิว CM`, กล่องวางหลายรายการจาก Excel (`#cmPasteBox`), คิวแจ้งซ่อม (`#cmQueueTableBody` / `#cmQueueCardsView`) พร้อม Card/Table Toggle และปุ่ม `เริ่มเปิดใบงานแจ้งซ่อมทั้งหมด (Start Batch CM)` โดยยังเก็บปุ่ม `เปิดทันที 1 ใบ` ไว้ครบ
+
 ### [2026-12-04] ปรับปุ่มคัดลอกในแท็บประวัติให้คัดลอก `GSE Description W/O`
 - ปรับ `copyHistoryWoNumbers()` ใน `static/js/work_orders.js` และปุ่มบนแท็บประวัติใบงานใน `data/gse_dashboard.html` ให้คัดลอกรูปแบบ `<รหัสอุปกรณ์> <Description> <เลข W/O>` (เช่น `TLM-CB-029 PM A 2393639`)
 

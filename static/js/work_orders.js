@@ -86,15 +86,10 @@ function formatPmDescription(desc, defaultCycle) {
   return d;
 }
 
-function parseAndAddPaste() {
-  const box = document.getElementById('pasteBox');
-  const text = (box ? box.value : '').trim();
-  if (!text) return;
-
-  const defaultCycle = (document.getElementById('cycleInput')?.value || '').trim().toUpperCase() || 'PM';
-  const lines = text.split(/\r?\n/);
-
-  lines.forEach(line => {
+function parsePasteLines(text) {
+  const results = [];
+  if (!text) return results;
+  text.split(/\r?\n/).forEach(line => {
     let raw = line.trim();
     if (!raw) return;
     raw = raw.replace(/^["']|["']$/g, '').trim();
@@ -136,14 +131,44 @@ function parseAndAddPaste() {
       }
     }
 
-    const finalDesc = formatPmDescription(descCandidate, defaultCycle);
     if (gseCandidate) {
-      addToQueue(gseCandidate, finalDesc, 'SCHED');
+      results.push({ gseCandidate, descCandidate });
     }
+  });
+  return results;
+}
+
+function parseAndAddPaste() {
+  const box = document.getElementById('pasteBox');
+  const text = (box ? box.value : '').trim();
+  if (!text) return;
+
+  const defaultCycle = (document.getElementById('cycleInput')?.value || '').trim().toUpperCase() || 'PM';
+  parsePasteLines(text).forEach(({ gseCandidate, descCandidate }) => {
+    const finalDesc = formatPmDescription(descCandidate, defaultCycle);
+    addToQueue(gseCandidate, finalDesc, 'SCHED');
   });
 
   if (box) box.value = '';
   renderQueue();
+}
+
+function parseAndAddCmPaste() {
+  const box = document.getElementById('cmPasteBox');
+  const text = (box ? box.value : '').trim();
+  if (!text) return;
+
+  const fallbackDesc = (document.getElementById('adhocDesc')?.value || '').trim().toUpperCase() || 'CM';
+  const parsed = parsePasteLines(text);
+  parsed.forEach(({ gseCandidate, descCandidate }) => {
+    addToCmQueue(gseCandidate, descCandidate || fallbackDesc);
+  });
+
+  if (box) box.value = '';
+  renderCmQueue();
+  if (parsed.length > 0) {
+    showCopyToast(`เพิ่มเข้าคิว CM แล้ว ${parsed.length} รายการ`);
+  }
 }
 
 function onSearchGse(val) {
@@ -188,35 +213,73 @@ function addSingleFromSearch(gse) {
   renderQueue();
 }
 
-function addToQueue(gse, description, priority = 'SCHED') {
+function _buildQueueEntry(gse, description, priority = 'SCHED') {
   const match = findMasterGse(gse);
   const canonicalGse = match ? match.gse : gse.toUpperCase().trim();
   const info = match || {};
   const prioUp = String(priority || 'SCHED').toUpperCase();
   const finalDesc = (prioUp === 'SCHED' || prioUp === 'PM')
     ? formatPmDescription(description, 'PM')
-    : ((description || '').trim() || 'CM');
+    : ((description || '').trim().toUpperCase() || 'CM');
 
-  queueItems.push({
+  return {
     gse: canonicalGse,
     description: finalDesc,
     priority: prioUp,
     type: info.type || '-',
     engine: info.engine || '-',
     emro_status: info.emro_status || 'ACTIVE'
-  });
+  };
 }
 
-function updateQueueItemDesc(index, val) {
-  if (queueItems[index]) {
-    const prio = queueItems[index].priority || 'SCHED';
+function addToQueue(gse, description, priority = 'SCHED') {
+  queueItems.push(_buildQueueEntry(gse, description, priority));
+}
+
+function addToCmQueue(gse, description) {
+  cmQueueItems.push(_buildQueueEntry(gse, description, 'UNSCHED'));
+}
+
+function addAdhocFormToCmQueue() {
+  const gseEl = document.getElementById('adhocGse');
+  const descEl = document.getElementById('adhocDesc');
+  const gse = (gseEl ? gseEl.value : '').trim().toUpperCase();
+  const desc = (descEl ? descEl.value : '').trim().toUpperCase();
+
+  if (!gse) {
+    alert('กรุณากรอกรหัสอุปกรณ์ (GSE NO.)');
+    return;
+  }
+  if (!desc) {
+    alert('กรุณากรอกคำอธิบายอาการ (Description)');
+    return;
+  }
+
+  addToCmQueue(gse, desc);
+  renderCmQueue();
+  clearAdhocGse();
+  if (descEl) descEl.value = '';
+  showCopyToast(`เพิ่ม ${gse} เข้าคิว CM แล้ว`);
+}
+
+function _updateQueueListDesc(list, index, val) {
+  if (list[index]) {
+    const prio = list[index].priority || 'SCHED';
     const formatted = (prio === 'SCHED' || prio === 'PM')
       ? formatPmDescription(val, 'PM')
-      : ((val || '').trim() || 'CM');
-    queueItems[index].description = formatted;
+      : ((val || '').trim().toUpperCase() || 'CM');
+    list[index].description = formatted;
     return formatted;
   }
   return val;
+}
+
+function updateQueueItemDesc(index, val) {
+  return _updateQueueListDesc(queueItems, index, val);
+}
+
+function updateCmQueueItemDesc(index, val) {
+  return _updateQueueListDesc(cmQueueItems, index, val);
 }
 
 function removeQueueItem(index) {
@@ -224,9 +287,19 @@ function removeQueueItem(index) {
   renderQueue();
 }
 
+function removeCmQueueItem(index) {
+  cmQueueItems.splice(index, 1);
+  renderCmQueue();
+}
+
 function clearQueue() {
   queueItems = [];
   renderQueue();
+}
+
+function clearCmQueue() {
+  cmQueueItems = [];
+  renderCmQueue();
 }
 
 function setQueueViewMode(mode) {
@@ -240,29 +313,41 @@ function setQueueViewMode(mode) {
   updateSegmentedButtons(btnCard, btnTable, mode);
 }
 
-function renderQueue() {
-  const tbody = document.getElementById('queueTableBody');
-  const cardsView = document.getElementById('queueCardsView');
-  const badge = document.getElementById('queueBadge');
-  const countInfo = document.getElementById('queueItemsCountInfo');
-  const startBtn = document.getElementById('startBatchBtn');
+function setCmQueueViewMode(mode) {
+  cmQueueViewMode = mode;
+  const cardContainer = document.getElementById('cmQueueCardsView');
+  const tableWrapper = document.getElementById('cmQueueTableWrapper');
+  const btnCard = document.getElementById('btnCmQueueViewCard');
+  const btnTable = document.getElementById('btnCmQueueViewTable');
+  if (cardContainer) cardContainer.classList.toggle('hidden', mode !== 'card');
+  if (tableWrapper) tableWrapper.classList.toggle('hidden', mode !== 'table');
+  updateSegmentedButtons(btnCard, btnTable, mode);
+}
 
-  if (badge) badge.innerText = `${queueItems.length} รายการ`;
-  if (countInfo) countInfo.innerText = `ในคิว ${queueItems.length} รายการ`;
-  if (startBtn) startBtn.disabled = queueItems.length === 0;
+function _renderQueueWorkspace(cfg) {
+  const { items, tbodyId, cardsViewId, badgeId, countInfoId, startBtnId, emptyText, updateFnName, removeFnName } = cfg;
+  const tbody = document.getElementById(tbodyId);
+  const cardsView = document.getElementById(cardsViewId);
+  const badge = document.getElementById(badgeId);
+  const countInfo = document.getElementById(countInfoId);
+  const startBtn = document.getElementById(startBtnId);
 
-  if (queueItems.length === 0) {
+  if (badge) badge.innerText = `${items.length} รายการ`;
+  if (countInfo) countInfo.innerText = `ในคิว ${items.length} รายการ`;
+  if (startBtn) startBtn.disabled = items.length === 0;
+
+  if (items.length === 0) {
     if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="5" class="p-8 text-center text-zinc-500 font-sans text-xs">ยังไม่มีรายการในคิว วางรหัสอุปกรณ์จาก Excel หรือค้นหาจากด้านซ้าย</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="p-8 text-center text-zinc-500 font-sans text-xs">${emptyText}</td></tr>`;
     }
     if (cardsView) {
-      cardsView.innerHTML = `<div class="p-8 text-center text-zinc-500 font-sans bg-[#111113] rounded-xl border border-dashed border-zinc-800 text-xs">ยังไม่มีรายการในคิว วางรหัสอุปกรณ์จาก Excel หรือค้นหาจากด้านซ้าย</div>`;
+      cardsView.innerHTML = `<div class="p-8 text-center text-zinc-500 font-sans bg-[#111113] rounded-xl border border-dashed border-zinc-800 text-xs">${emptyText}</div>`;
     }
     return;
   }
 
   if (tbody) {
-    tbody.innerHTML = queueItems.map((item, idx) => {
+    tbody.innerHTML = items.map((item, idx) => {
       const isInactive = item.emro_status === 'INACTIVE';
       const rowClass = isInactive ? 'bg-rose-500/[0.06] hover:bg-rose-500/[0.1] text-rose-200' : 'hover:bg-zinc-900/60';
       return `
@@ -279,13 +364,13 @@ function renderQueue() {
           </td>
           <td class="p-2 whitespace-nowrap font-mono">
             <input type="text" value="${escapeHtml(item.description || '')}"
-                   oninput="updateQueueItemDesc(${idx}, this.value)"
-                   onchange="this.value = updateQueueItemDesc(${idx}, this.value)"
+                   oninput="${updateFnName}(${idx}, this.value)"
+                   onchange="this.value = ${updateFnName}(${idx}, this.value)"
                    placeholder="DESCRIPTION"
-                   class="bg-[#09090B] border border-zinc-800 focus:border-zinc-500 rounded-md px-2.5 py-1 text-xs text-zinc-100 font-mono w-36 uppercase transition">
+                   class="bg-[#09090B] border border-zinc-800 focus:border-zinc-500 rounded-md px-2.5 py-1 text-xs text-zinc-100 font-mono w-40 uppercase transition">
           </td>
           <td class="px-3 py-2.5 text-center whitespace-nowrap">
-            <button type="button" onclick="removeQueueItem(${idx})" class="text-zinc-500 hover:text-rose-400 transition p-1 cursor-pointer" title="ลบ">
+            <button type="button" onclick="${removeFnName}(${idx})" class="text-zinc-500 hover:text-rose-400 transition p-1 cursor-pointer" title="ลบ">
               <i class="fa-solid fa-xmark"></i>
             </button>
           </td>
@@ -295,7 +380,7 @@ function renderQueue() {
   }
 
   if (cardsView) {
-    cardsView.innerHTML = queueItems.map((item, idx) => {
+    cardsView.innerHTML = items.map((item, idx) => {
       const isInactive = item.emro_status === 'INACTIVE';
       const cardBorder = isInactive ? 'border-rose-500/30 bg-rose-500/[0.06]' : 'border-zinc-800/80 bg-[#111113] hover:border-zinc-700';
       return `
@@ -313,13 +398,13 @@ function renderQueue() {
             <div class="mt-2 flex items-center gap-2">
               <span class="text-[11px] text-zinc-500">Desc:</span>
               <input type="text" value="${escapeHtml(item.description || '')}"
-                     oninput="updateQueueItemDesc(${idx}, this.value)"
-                     onchange="this.value = updateQueueItemDesc(${idx}, this.value)"
+                     oninput="${updateFnName}(${idx}, this.value)"
+                     onchange="this.value = ${updateFnName}(${idx}, this.value)"
                      placeholder="DESCRIPTION"
                      class="bg-[#09090B] border border-zinc-800 focus:border-zinc-500 rounded-md px-2.5 py-1 text-xs text-zinc-100 font-mono flex-1 uppercase transition">
             </div>
           </div>
-          <button type="button" onclick="removeQueueItem(${idx})" class="p-2 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-900 border border-transparent hover:border-zinc-800 transition flex-shrink-0 cursor-pointer" title="ลบรายการนี้">
+          <button type="button" onclick="${removeFnName}(${idx})" class="p-2 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-900 border border-transparent hover:border-zinc-800 transition flex-shrink-0 cursor-pointer" title="ลบรายการนี้">
             <i class="fa-regular fa-trash-can text-xs"></i>
           </button>
         </div>
@@ -328,49 +413,115 @@ function renderQueue() {
   }
 }
 
-async function startBatchCreation() {
-  if (queueItems.length === 0) return;
+function renderQueue() {
+  _renderQueueWorkspace({
+    items: queueItems,
+    tbodyId: 'queueTableBody',
+    cardsViewId: 'queueCardsView',
+    badgeId: 'queueBadge',
+    countInfoId: 'queueItemsCountInfo',
+    startBtnId: 'startBatchBtn',
+    emptyText: 'ยังไม่มีรายการในคิว วางรหัสอุปกรณ์จาก Excel หรือค้นหาจากด้านซ้าย',
+    updateFnName: 'updateQueueItemDesc',
+    removeFnName: 'removeQueueItem',
+  });
+}
+
+function renderCmQueue() {
+  _renderQueueWorkspace({
+    items: cmQueueItems,
+    tbodyId: 'cmQueueTableBody',
+    cardsViewId: 'cmQueueCardsView',
+    badgeId: 'cmQueueBadge',
+    countInfoId: 'cmQueueItemsCountInfo',
+    startBtnId: 'startCmBatchBtn',
+    emptyText: 'ยังไม่มีรายการแจ้งซ่อมในคิว เพิ่มจากฟอร์มซ้ายหรือวางรายการจาก Excel',
+    updateFnName: 'updateCmQueueItemDesc',
+    removeFnName: 'removeCmQueueItem',
+  });
+}
+
+async function _startBatchRequest(cfg) {
+  const { items, startBtnId, defaultLabel, progressSectionId, tabKey, onCleared } = cfg;
+  if (!items || items.length === 0) return;
 
   if (!isEmroConnected) {
     alert('บัญชีของคุณยังไม่ได้เชื่อมต่อกับระบบ eMRO (ไม่มีรหัสผ่าน/2FA)\nกรุณาติดต่อผู้ดูแลระบบเพื่อลงทะเบียนรหัสผ่าน eMRO และ 2FA Key ครับ');
     return;
   }
 
-  const btn = document.getElementById('startBatchBtn');
-  btn.disabled = true;
-  btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-xs"></i> <span>กำลังส่งงาน...</span>`;
+  activeBatchTab = tabKey;
+  const btn = document.getElementById(startBtnId);
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-xs"></i> <span>กำลังส่งงาน...</span>`;
+  }
 
   try {
     const res = await fetch('/api/start-batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: queueItems })
+      body: JSON.stringify({ items })
     });
     const data = await res.json();
     if (data.success) {
-      document.getElementById('progressSection').classList.remove('hidden');
-      queueItems = [];
-      renderQueue();
+      const sec = document.getElementById(progressSectionId);
+      if (sec) sec.classList.remove('hidden');
+      onCleared();
       const running = await checkBatchStatus();
       if (typeof scheduleBatchPoll === 'function') scheduleBatchPoll(running);
     } else {
       alert('Error: ' + data.message);
-      btn.disabled = false;
-      btn.innerHTML = `<i class="fa-solid fa-paper-plane text-xs"></i> <span>เริ่มเปิดใบงานทั้งหมด (Start Batch)</span>`;
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-paper-plane text-xs"></i> <span>${defaultLabel}</span>`;
+      }
     }
   } catch (e) {
     alert('Network Error: ' + e);
-    btn.disabled = false;
-    btn.innerHTML = `<i class="fa-solid fa-paper-plane text-xs"></i> <span>เริ่มเปิดใบงานทั้งหมด (Start Batch)</span>`;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `<i class="fa-solid fa-paper-plane text-xs"></i> <span>${defaultLabel}</span>`;
+    }
   }
 }
 
+async function startBatchCreation() {
+  await _startBatchRequest({
+    items: queueItems,
+    startBtnId: 'startBatchBtn',
+    defaultLabel: 'เริ่มเปิดใบงานทั้งหมด (Start Batch)',
+    progressSectionId: 'progressSection',
+    tabKey: 'batch',
+    onCleared: () => {
+      queueItems = [];
+      renderQueue();
+    },
+  });
+}
+
+async function startCmBatchCreation() {
+  await _startBatchRequest({
+    items: cmQueueItems,
+    startBtnId: 'startCmBatchBtn',
+    defaultLabel: 'เริ่มเปิดใบงานแจ้งซ่อมทั้งหมด (Start Batch CM)',
+    progressSectionId: 'cmProgressSection',
+    tabKey: 'single',
+    onCleared: () => {
+      cmQueueItems = [];
+      renderCmQueue();
+    },
+  });
+}
+
 async function stopBatchCreation() {
-  const stopBtn = document.getElementById('stopBatchBtn');
-  if (stopBtn) {
-    stopBtn.disabled = true;
-    stopBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-xs"></i> <span>กำลังหยุด...</span>`;
-  }
+  ['stopBatchBtn', 'stopCmBatchBtn'].forEach(id => {
+    const stopBtn = document.getElementById(id);
+    if (stopBtn) {
+      stopBtn.disabled = true;
+      stopBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-xs"></i> <span>กำลังหยุด...</span>`;
+    }
+  });
   try {
     const res = await fetch('/api/stop-batch', { method: 'POST' });
     const data = await res.json();
@@ -381,88 +532,114 @@ async function stopBatchCreation() {
   }
 }
 
+function _syncProgressSection(state, cfg) {
+  const { sectionId, spinnerId, titleId, barId, pctId, logId, imgId, stopBtnId, startBtnId, defaultLabel, queueLen, isOwner } = cfg;
+  const section = document.getElementById(sectionId);
+  const title = document.getElementById(titleId);
+  const spinner = document.getElementById(spinnerId);
+  const stopBtn = document.getElementById(stopBtnId);
+  const startBtn = document.getElementById(startBtnId);
+  const bar = document.getElementById(barId);
+  const pctEl = document.getElementById(pctId);
+
+  if (state.is_running) {
+    if (section && isOwner) section.classList.remove('hidden');
+    if (spinner) spinner.className = 'fa-solid fa-circle-notch fa-spin text-rose-400 text-xs';
+    if (stopBtn) {
+      stopBtn.classList.remove('hidden');
+      stopBtn.disabled = !!state.cancel_requested;
+      stopBtn.innerHTML = state.cancel_requested
+        ? `<i class="fa-solid fa-hourglass-half text-xs"></i> <span>กำลังหยุด...</span>`
+        : `<i class="fa-solid fa-stop text-xs"></i> <span>หยุด Batch</span>`;
+    }
+    const pct = Math.round((state.current_index / (state.total || 1)) * 100);
+    if (bar) bar.style.width = `${pct}%`;
+    if (pctEl) pctEl.innerText = `${pct}%`;
+    if (title) {
+      title.className = 'text-sm font-medium text-zinc-100';
+      title.innerText = state.current_index > 0
+        ? `กำลังทำรายการที่ ${state.current_index}/${state.total}: ${state.current_gse || ''}`
+        : 'กำลังเชื่อมต่อ eMRO...';
+    }
+    const liveImg = document.getElementById(imgId);
+    if (liveImg && section && !section.classList.contains('hidden')) {
+      liveImg.src = '/api/live-screenshot?t=' + Date.now();
+    }
+  } else {
+    if (spinner) {
+      spinner.className = state.error
+        ? 'fa-solid fa-circle-exclamation text-rose-400 text-xs'
+        : 'fa-solid fa-circle-check text-emerald-400 text-xs';
+    }
+    if (stopBtn) stopBtn.classList.add('hidden');
+    if (startBtn && startBtn.innerHTML.includes('กำลังส่งงาน')) {
+      startBtn.disabled = queueLen === 0;
+      startBtn.innerHTML = `<i class="fa-solid fa-paper-plane text-xs"></i> <span>${defaultLabel}</span>`;
+    }
+    if (state.error) {
+      if (section && isOwner) section.classList.remove('hidden');
+      if (title) {
+        title.className = 'text-sm font-medium text-rose-400';
+        title.innerText = state.error;
+      }
+    } else if (state.total > 0 && title && section && !section.classList.contains('hidden')) {
+      title.className = 'text-sm font-medium text-emerald-400';
+      title.innerText = `ดำเนินการเสร็จสมบูรณ์ (${state.results?.length || state.total} รายการ)`;
+      if (bar) bar.style.width = '100%';
+      if (pctEl) pctEl.innerText = '100%';
+    }
+  }
+
+  if (state.logs && state.logs.length > 0) {
+    const consoleEl = document.getElementById(logId);
+    if (consoleEl) {
+      consoleEl.innerHTML = state.logs.map(l => `<div>${escapeHtml(l)}</div>`).join('');
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+    }
+  }
+}
+
 async function checkBatchStatus() {
   try {
     const res = await fetch('/api/batch-status');
     const state = await res.json();
 
     const badge = document.getElementById('statusBadge');
-    const progressSection = document.getElementById('progressSection');
-    const progressTitle = document.getElementById('progressTitle');
-    const progressSpinner = document.getElementById('progressSpinner');
-    const stopBtn = document.getElementById('stopBatchBtn');
-    const startBtn = document.getElementById('startBatchBtn');
-
-    if (state.is_running) {
-      if (badge) {
-        badge.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-rose-400 text-[10px]"></i><span class="text-rose-400 font-mono text-[11px]">Running (${state.current_index}/${state.total})</span>`;
-      }
-      if (progressSection) progressSection.classList.remove('hidden');
-      if (progressSpinner) {
-        progressSpinner.className = 'fa-solid fa-circle-notch fa-spin text-rose-400 text-xs';
-      }
-      if (stopBtn) {
-        stopBtn.classList.remove('hidden');
-        stopBtn.disabled = !!state.cancel_requested;
-        stopBtn.innerHTML = state.cancel_requested
-          ? `<i class="fa-solid fa-hourglass-half text-xs"></i> <span>กำลังหยุด...</span>`
-          : `<i class="fa-solid fa-stop text-xs"></i> <span>หยุด Batch</span>`;
-      }
-
-      const pct = Math.round((state.current_index / (state.total || 1)) * 100);
-      const bar = document.getElementById('progressBar');
-      const pctEl = document.getElementById('progressPercent');
-      if (bar) bar.style.width = `${pct}%`;
-      if (pctEl) pctEl.innerText = `${pct}%`;
-      if (progressTitle) {
-        progressTitle.className = 'text-sm font-medium text-zinc-100';
-        progressTitle.innerText = state.current_index > 0
-          ? `กำลังทำรายการที่ ${state.current_index}/${state.total}: ${state.current_gse || ''}`
-          : 'กำลังเชื่อมต่อ eMRO...';
-      }
-
-      const liveImg = document.getElementById('liveScreenImg');
-      if (liveImg) {
-        liveImg.src = '/api/live-screenshot?t=' + Date.now();
-      }
-    } else {
-      if (badge) {
-        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span class="text-zinc-300 font-mono text-[11px]">Ready</span>`;
-      }
-      if (progressSpinner) {
-        progressSpinner.className = state.error
-          ? 'fa-solid fa-circle-exclamation text-rose-400 text-xs'
-          : 'fa-solid fa-circle-check text-emerald-400 text-xs';
-      }
-      if (stopBtn) stopBtn.classList.add('hidden');
-      if (startBtn && startBtn.innerHTML.includes('กำลังส่งงาน')) {
-        startBtn.disabled = queueItems.length === 0;
-        startBtn.innerHTML = `<i class="fa-solid fa-paper-plane text-xs"></i> <span>เริ่มเปิดใบงานทั้งหมด (Start Batch)</span>`;
-      }
-
-      if (state.error) {
-        if (progressSection) progressSection.classList.remove('hidden');
-        if (progressTitle) {
-          progressTitle.className = 'text-sm font-medium text-rose-400';
-          progressTitle.innerText = state.error;
-        }
-      } else if (state.total > 0 && progressTitle && !progressSection?.classList.contains('hidden')) {
-        progressTitle.className = 'text-sm font-medium text-emerald-400';
-        progressTitle.innerText = `ดำเนินการเสร็จสมบูรณ์ (${state.results?.length || state.total} รายการ)`;
-        const bar = document.getElementById('progressBar');
-        const pctEl = document.getElementById('progressPercent');
-        if (bar) bar.style.width = '100%';
-        if (pctEl) pctEl.innerText = '100%';
-      }
+    if (badge) {
+      badge.innerHTML = state.is_running
+        ? `<i class="fa-solid fa-circle-notch fa-spin text-rose-400 text-[10px]"></i><span class="text-rose-400 font-mono text-[11px]">Running (${state.current_index}/${state.total})</span>`
+        : `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span class="text-zinc-300 font-mono text-[11px]">Ready</span>`;
     }
 
-    if (state.logs && state.logs.length > 0) {
-      const consoleEl = document.getElementById('logConsole');
-      if (consoleEl) {
-        consoleEl.innerHTML = state.logs.map(l => `<div>${escapeHtml(l)}</div>`).join('');
-        consoleEl.scrollTop = consoleEl.scrollHeight;
-      }
-    }
+    _syncProgressSection(state, {
+      sectionId: 'progressSection',
+      spinnerId: 'progressSpinner',
+      titleId: 'progressTitle',
+      barId: 'progressBar',
+      pctId: 'progressPercent',
+      logId: 'logConsole',
+      imgId: 'liveScreenImg',
+      stopBtnId: 'stopBatchBtn',
+      startBtnId: 'startBatchBtn',
+      defaultLabel: 'เริ่มเปิดใบงานทั้งหมด (Start Batch)',
+      queueLen: queueItems.length,
+      isOwner: activeBatchTab === 'batch',
+    });
+
+    _syncProgressSection(state, {
+      sectionId: 'cmProgressSection',
+      spinnerId: 'cmProgressSpinner',
+      titleId: 'cmProgressTitle',
+      barId: 'cmProgressBar',
+      pctId: 'cmProgressPercent',
+      logId: 'cmLogConsole',
+      imgId: 'cmLiveScreenImg',
+      stopBtnId: 'stopCmBatchBtn',
+      startBtnId: 'startCmBatchBtn',
+      defaultLabel: 'เริ่มเปิดใบงานแจ้งซ่อมทั้งหมด (Start Batch CM)',
+      queueLen: cmQueueItems.length,
+      isOwner: activeBatchTab === 'single',
+    });
 
     if (state.results && state.results.length > 0) {
       completedResults = state.results;
@@ -577,14 +754,22 @@ function retryFailedItems() {
     alert('ไม่มีรายการที่ล้มเหลวให้ลองใหม่');
     return;
   }
-  let count = 0;
+  let pmCount = 0;
+  let cmCount = 0;
   failedItems.forEach(item => {
-    addToQueue(item.gse, item.description || 'PM', item.priority || 'SCHED');
-    count++;
+    const prio = (item.priority || 'SCHED').toUpperCase();
+    if (prio === 'SCHED' || prio === 'PM') {
+      addToQueue(item.gse, item.description || 'PM', 'SCHED');
+      pmCount++;
+    } else {
+      addToCmQueue(item.gse, item.description || 'CM');
+      cmCount++;
+    }
   });
-  renderQueue();
-  switchTab('batch');
-  showCopyToast(`นำรายการที่ไม่สำเร็จ ${count} รายการกลับเข้าคิวแล้ว`);
+  if (pmCount > 0) renderQueue();
+  if (cmCount > 0) renderCmQueue();
+  switchTab(cmCount > 0 && pmCount === 0 ? 'single' : 'batch');
+  showCopyToast(`นำรายการที่ไม่สำเร็จ ${pmCount + cmCount} รายการกลับเข้าคิวแล้ว`);
 }
 
 async function exportResultsExcel() {
@@ -875,7 +1060,7 @@ async function submitAdhocWo() {
     alert('Error: ' + e);
   } finally {
     btn.disabled = false;
-    btn.innerHTML = `<i class="fa-solid fa-paper-plane text-xs"></i> <span>เปิดใบงานทันที (Create W/O)</span>`;
+    btn.innerHTML = `<i class="fa-solid fa-bolt text-amber-400 text-[11px]"></i> <span>เปิดทันที 1 ใบ</span>`;
   }
 }
 
