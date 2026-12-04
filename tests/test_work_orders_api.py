@@ -1,13 +1,15 @@
 """Unit tests for Work Orders API (CM vs PM formatting, batch lock/cancel, unlinked user guard)."""
+import asyncio
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import web_app  # noqa: E402
+from scraper import emro_auth  # noqa: E402
 from scraper.config import Config  # noqa: E402
 from services import batch_service  # noqa: E402
 from services.master_service import format_pm_description  # noqa: E402
@@ -154,6 +156,71 @@ class TestWorkOrdersAPI(unittest.TestCase):
         finally:
             Config.EMRO_SERVER_FILE = orig_file
             tmp.cleanup()
+
+    def test_login_emro_page_fails_over_on_hang_but_stops_on_credential_error(self):
+        fake_ctx = MagicMock()
+        fake_ctx.clear_cookies = AsyncMock()
+        fake_page = MagicMock()
+        fake_page.context = fake_ctx
+        fake_page.screenshot = AsyncMock()
+
+        calls = []
+
+        async def _mock_attempt(**kwargs):
+            calls.append(kwargs["target_url"])
+            if len(calls) == 1:
+                return "ไม่พบหน้า Dashboard (Favorites)"
+            return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(emro_auth, "_attempt_login_on_mirror", side_effect=_mock_attempt):
+                with patch.object(emro_auth, "dismiss_any_popups", AsyncMock(return_value=False)):
+                    ok = asyncio.run(
+                        emro_auth.login_emro_page(
+                            page=fake_page,
+                            user_upper="TL248006",
+                            password="pw",
+                            totp_secret="SECRET",
+                            target_urls=[
+                                "https://emro.lionairthai.com/emro/Home.trax",
+                                "https://emro.malindoair.com/emro/Home.trax",
+                            ],
+                            screenshots_dir=Path(tmp),
+                        )
+                    )
+            self.assertTrue(ok)
+            self.assertEqual(
+                calls,
+                [
+                    "https://emro.lionairthai.com/emro/Home.trax",
+                    "https://emro.malindoair.com/emro/Home.trax",
+                ],
+            )
+            fake_ctx.clear_cookies.assert_awaited_once()
+
+            # Explicit credential rejection must raise immediately without hitting mirror #2
+            calls.clear()
+
+            async def _bad_cred(**kwargs):
+                calls.append(kwargs["target_url"])
+                raise emro_auth.EmroCredentialError("Invalid password")
+
+            with patch.object(emro_auth, "_attempt_login_on_mirror", side_effect=_bad_cred):
+                with self.assertRaises(emro_auth.EmroCredentialError):
+                    asyncio.run(
+                        emro_auth.login_emro_page(
+                            page=fake_page,
+                            user_upper="TL248006",
+                            password="wrong",
+                            totp_secret="SECRET",
+                            target_urls=[
+                                "https://emro.lionairthai.com/emro/Home.trax",
+                                "https://emro.malindoair.com/emro/Home.trax",
+                            ],
+                            screenshots_dir=Path(tmp),
+                        )
+                    )
+            self.assertEqual(calls, ["https://emro.lionairthai.com/emro/Home.trax"])
 
 
 if __name__ == "__main__":

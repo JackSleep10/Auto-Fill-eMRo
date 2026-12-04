@@ -41,6 +41,8 @@
 
 ### [2026-12-04] รองรับ Multi-Mirror eMRO (`lionairthai.com` / `malindoair.com` / `lionair.com`) พร้อมปุ่มสลับเว็บบน Header
 - เพิ่มรายชื่อโดเมนสำรองหลายตัว (`emro.lionairthai.com`, `emro.malindoair.com`, `emro.lionair.com`) ใน `scraper/config.py` (`EMRO_URLS`) และ `.env` พร้อม Failover อัตโนมัติทั้งฝั่งเปิดใบงาน (`GSEWorkOrderCreator`) และฝั่งซิงก์คลัง (`EmroSession`)
+- อัปเกรด `login_emro_page` (`scraper/emro_auth.py`) ให้ Failover ครอบคลุมตั้งแต่โหลดหน้าแรกจนถึงหลังกด Submit (ล้างคุกกี้แล้วสลับไปเว็บสำรองอัตโนมัติหากเว็บหลักค้างหรือไม่ขึ้น 2FA แต่หยุดทันทีหากรหัสผ่าน/OTP ผิด)
+- แก้ปุ่ม `กำลังส่งงาน...` ค้างใน `static/js/work_orders.js` และแก้ `run_system.py` ไม่ให้ `cleanup()` ปิดโปรเซสของหน้าต่างใหม่ที่เปิดซ้ำ
 - เพิ่ม API `GET/POST /api/emro-url` (จำกัดเฉพาะ URL ใน Whitelist ป้องกัน SSRF) และ Dropdown `#emroServerSelect` บน Header ของ Dashboard สำหรับสลับเว็บ eMRO ที่ต้องการใช้งานได้ทันที
 
 ### [2026-12-03] ยกระดับโครงสร้างและความปลอดภัยทั้งระบบ (4-Phase Full Audit Upgrade + Offline LAN)

@@ -132,69 +132,52 @@ async def dismiss_any_popups(page: Page, log_prefix: str = "[eMRO Auth]") -> boo
     return dismissed
 
 
-async def login_emro_page(
+class EmroCredentialError(RuntimeError):
+    """Raised when eMRO explicitly rejects credentials or 2FA code (must not retry across mirrors)."""
+
+
+async def _attempt_login_on_mirror(
     page: Page,
+    target_url: str,
     user_upper: str,
     password: str,
     totp_secret: str,
-    target_urls: List[str],
-    screenshots_dir: Path,
+    submit_wait_steps: int,
     on_capture: Optional[Callable[[str], Awaitable[None]]] = None,
     log_prefix: str = "[eMRO Auth]",
-) -> bool:
+) -> Optional[str]:
     """
-    Navigates to eMRO (with URL failover), performs username/password login,
-    submits TOTP 2FA if challenged (including late 2FA), and confirms Favorites dashboard.
+    Attempts full login + 2FA + dashboard confirmation on a single eMRO mirror.
+    Returns None on success, or an error summary string if the mirror failed/hung.
+    Raises EmroCredentialError / ValueError immediately on explicit credential/2FA rejection.
     """
-    login_opened = False
-    last_error = ""
+    logger.info(f"{log_prefix} Navigating to {target_url} (Target User: {user_upper})...")
+    try:
+        goto_resp = await page.goto(target_url, wait_until="load", timeout=30000)
+        await asyncio.sleep(2)
 
-    for target_url in target_urls:
-        if not target_url:
-            continue
-        logger.info(f"{log_prefix} Navigating to {target_url} (Target User: {user_upper})...")
-        try:
-            goto_resp = await page.goto(target_url, wait_until="load", timeout=30000)
-            await asyncio.sleep(2)
+        page_title = (await page.title()) or ""
+        status_code = goto_resp.status if goto_resp else 200
+        is_server_error = status_code >= 500
+        if not is_server_error:
+            try:
+                body_text = (await page.inner_text("body", timeout=1500)) or ""
+                if (
+                    "Bad gateway" in body_text
+                    or "Error code 502" in body_text
+                    or "Host Error" in body_text
+                    or "502 Bad Gateway" in page_title
+                ):
+                    is_server_error = True
+            except Exception:
+                pass
 
-            page_title = (await page.title()) or ""
-            status_code = goto_resp.status if goto_resp else 200
-            is_server_error = status_code >= 500
-            if not is_server_error:
-                try:
-                    body_text = (await page.inner_text("body", timeout=1500)) or ""
-                    if (
-                        "Bad gateway" in body_text
-                        or "Error code 502" in body_text
-                        or "Host Error" in body_text
-                        or "502 Bad Gateway" in page_title
-                    ):
-                        is_server_error = True
-                except Exception:
-                    pass
+        if is_server_error:
+            return f"HTTP {status_code} Bad Gateway"
+    except Exception as e:
+        return str(e)
 
-            if is_server_error:
-                logger.warning(f"{log_prefix} {target_url} returned server error ({status_code} {page_title}). Trying alternate URL...")
-                last_error = f"HTTP {status_code} Bad Gateway"
-                continue
-
-            logger.info(f"{log_prefix} Connected cleanly to eMRO mirror: {target_url}")
-            login_opened = True
-            break
-        except Exception as e:
-            logger.warning(f"{log_prefix} Failed to navigate to {target_url}: {e}")
-            last_error = str(e)
-
-    if not login_opened:
-        try:
-            screenshots_dir.mkdir(parents=True, exist_ok=True)
-            await page.screenshot(path=str(screenshots_dir / f"login_failure_{user_upper}.png"))
-        except Exception:
-            pass
-        raise RuntimeError(
-            f"เซิร์ฟเวอร์ระบบ eMRO ของ Thai Lion Air ขัดข้องชั่วคราว ({last_error}) "
-            f"ไม่สามารถเปิดหน้าเว็บ eMRO ได้ในขณะนี้ กรุณารอสักครู่ให้ทางระบบ eMRO กลับมาทำงาน แล้วลองใหม่อีกครั้ง"
-        )
+    logger.info(f"{log_prefix} Connected cleanly to eMRO mirror: {target_url}")
 
     fav_locator = page.locator(FAV_SELECTOR).first
     mfa_dlg = page.locator(MFA_DIALOG_SELECTOR)
@@ -203,7 +186,7 @@ async def login_emro_page(
     if not await submit_btn.is_visible() and not await mfa_dlg.is_visible():
         if await fav_locator.is_visible():
             logger.info(f"{log_prefix} Already logged in and on dashboard as {user_upper}.")
-            return True
+            return None
 
     try:
         cookie_agree = page.locator('button:has-text("I agree")').first
@@ -232,15 +215,16 @@ async def login_emro_page(
                     await asyncio.sleep(0.5)
 
         await submit_btn.click()
-        logger.info(f"{log_prefix} Clicked Submit. Waiting up to 35s for 2FA dialog or dashboard...")
+        wait_secs = int(submit_wait_steps * 0.5)
+        logger.info(f"{log_prefix} Clicked Submit on {target_url}. Waiting up to {wait_secs}s for 2FA or dashboard...")
         if on_capture:
             await on_capture("login_submit")
 
-        for _ in range(70):
+        for _ in range(submit_wait_steps):
             await asyncio.sleep(0.5)
             err_txt = await check_error_banner(page)
             if err_txt:
-                raise RuntimeError(f"eMRO login rejected for {user_upper}: {err_txt}")
+                raise EmroCredentialError(f"eMRO login rejected for {user_upper}: {err_txt}")
             if await mfa_dlg.is_visible():
                 logger.info(f"{log_prefix} 2FA dialog detected for {user_upper}.")
                 break
@@ -275,7 +259,7 @@ async def login_emro_page(
             await asyncio.sleep(0.5)
             err_txt = await check_error_banner(page)
             if err_txt:
-                raise RuntimeError(f"eMRO 2FA verification rejected for {user_upper}: {err_txt}")
+                raise EmroCredentialError(f"eMRO 2FA verification rejected for {user_upper}: {err_txt}")
             if await fav_locator.is_visible():
                 break
 
@@ -300,18 +284,68 @@ async def login_emro_page(
             is_logged_in = True
 
     if not is_logged_in:
-        try:
-            screenshots_dir.mkdir(parents=True, exist_ok=True)
-            await page.screenshot(path=str(screenshots_dir / f"login_failure_{user_upper}.png"))
-        except Exception:
-            pass
         err_detail = await check_error_banner(page)
         if err_detail:
-            raise RuntimeError(f"เข้าสู่ระบบ eMRO ในชื่อ {user_upper} ไม่สำเร็จ: {err_detail}")
-        raise RuntimeError(
-            f"เข้าสู่ระบบ eMRO ในชื่อ {user_upper} ไม่สำเร็จ: ไม่พบหน้า Dashboard (Favorites) หลังเข้าสู่ระบบ กรุณาตรวจสอบสถานะระบบ eMRO"
-        )
+            raise EmroCredentialError(f"เข้าสู่ระบบ eMRO ในชื่อ {user_upper} ไม่สำเร็จ: {err_detail}")
+        return f"ไม่พบหน้า Dashboard (Favorites) หลังเข้าสู่ระบบบน {target_url}"
 
-    await dismiss_any_popups(page, log_prefix=log_prefix)
-    logger.info(f"{log_prefix} Successfully logged in to eMRO as {user_upper}.")
-    return True
+    return None
+
+
+async def login_emro_page(
+    page: Page,
+    user_upper: str,
+    password: str,
+    totp_secret: str,
+    target_urls: List[str],
+    screenshots_dir: Path,
+    on_capture: Optional[Callable[[str], Awaitable[None]]] = None,
+    log_prefix: str = "[eMRO Auth]",
+) -> bool:
+    """
+    Navigates through eMRO mirrors cleanly, retrying on network errors, 5xx responses,
+    or post-Submit hangs (clearing cookies before each fallback mirror).
+    Raises immediately on explicit credential/2FA rejection.
+    """
+    clean_urls = [u for u in target_urls if u]
+    last_error = "No eMRO URLs configured"
+
+    for idx, target_url in enumerate(clean_urls):
+        has_fallback = idx < len(clean_urls) - 1
+        submit_steps = 40 if has_fallback else 70
+
+        err = await _attempt_login_on_mirror(
+            page=page,
+            target_url=target_url,
+            user_upper=user_upper,
+            password=password,
+            totp_secret=totp_secret,
+            submit_wait_steps=submit_steps,
+            on_capture=on_capture,
+            log_prefix=log_prefix,
+        )
+        if err is None:
+            await dismiss_any_popups(page, log_prefix=log_prefix)
+            logger.info(f"{log_prefix} Successfully logged in to eMRO ({target_url}) as {user_upper}.")
+            return True
+
+        last_error = err
+        if has_fallback:
+            logger.warning(
+                f"{log_prefix} Mirror {target_url} failed/hung ({err}). "
+                f"Clearing session cookies and failing over to next mirror..."
+            )
+            try:
+                if page.context:
+                    await page.context.clear_cookies()
+            except Exception:
+                pass
+
+    try:
+        screenshots_dir.mkdir(parents=True, exist_ok=True)
+        await page.screenshot(path=str(screenshots_dir / f"login_failure_{user_upper}.png"))
+    except Exception:
+        pass
+    raise RuntimeError(
+        f"เข้าสู่ระบบ eMRO ในชื่อ {user_upper} ไม่สำเร็จ ({last_error}) กรุณาตรวจสอบสถานะระบบ eMRO"
+    )

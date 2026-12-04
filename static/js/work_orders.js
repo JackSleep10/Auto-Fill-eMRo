@@ -435,8 +435,8 @@ async function checkBatchStatus() {
           : 'fa-solid fa-circle-check text-emerald-400 text-xs';
       }
       if (stopBtn) stopBtn.classList.add('hidden');
-      if (startBtn && queueItems.length > 0 && startBtn.innerHTML.includes('กำลังส่งงาน')) {
-        startBtn.disabled = false;
+      if (startBtn && startBtn.innerHTML.includes('กำลังส่งงาน')) {
+        startBtn.disabled = queueItems.length === 0;
         startBtn.innerHTML = `<i class="fa-solid fa-paper-plane text-xs"></i> <span>เริ่มเปิดใบงานทั้งหมด (Start Batch)</span>`;
       }
 

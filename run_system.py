@@ -87,7 +87,13 @@ def main():
             stderr=subprocess.DEVNULL
         )
 
+    cleaned = False
+
     def cleanup():
+        nonlocal cleaned
+        if cleaned:
+            return
+        cleaned = True
         print("\n  [-] กำลังปิดระบบ...")
         try:
             if web_proc and web_proc.poll() is None:
@@ -99,7 +105,6 @@ def main():
                 cf_proc.terminate()
         except Exception:
             pass
-        kill_existing()
 
     atexit.register(cleanup)
 
