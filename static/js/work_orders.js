@@ -1212,8 +1212,8 @@ function copyHistoryWoNumbers() {
     const gse = (r.gse || '').trim();
     const desc = (r.description || '').trim();
     const wo = (r.wo_number || '').trim();
-    return [gse, desc, wo].filter(Boolean).join(' ');
+    return `${gse}\t${desc}\t${wo}`;
   });
   copyText(lines.join('\n'));
-  showCopyToast(`คัดลอก ${valid.length} รายการ (GSE / Desc / W/O) แล้ว`);
+  showCopyToast(`คัดลอก 3 คอลัมน์ (${valid.length} รายการ) สำหรับวางใน Excel/Sheets แล้ว`);
 }
