@@ -178,6 +178,7 @@ async def login_emro_page(
                 last_error = f"HTTP {status_code} Bad Gateway"
                 continue
 
+            logger.info(f"{log_prefix} Connected cleanly to eMRO mirror: {target_url}")
             login_opened = True
             break
         except Exception as e:

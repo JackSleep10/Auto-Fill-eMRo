@@ -14,7 +14,7 @@ class Config:
     BASE_DIR = BASE_DIR
 
     EMRO_URL = os.getenv("EMRO_URL", "https://emro.lionairthai.com/emro/Home.trax")
-    EMRO_FALLBACK_URL = os.getenv("EMRO_FALLBACK_URL", "https://emro.lionair.com/emro/Home.trax")
+    EMRO_FALLBACK_URL = os.getenv("EMRO_FALLBACK_URL", "https://emro.malindoair.com/emro/Home.trax")
 
     # Dedicated read-only account used for syncing inventory
     INVENTORY_USER = os.getenv("INVENTORY_USER", "TL248005").strip().upper()

@@ -1,5 +1,6 @@
 """Unit tests for Work Orders API (CM vs PM formatting, batch lock/cancel, unlinked user guard)."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -113,6 +114,46 @@ class TestWorkOrdersAPI(unittest.TestCase):
                 json={"gse": "TLM-TB-001", "description": "TEST", "priority": "UNSCHED"},
             )
             self.assertEqual(r.status_code, 403)
+
+    def test_emro_url_switcher_and_whitelist(self):
+        self._login("TL248006")
+        tmp = tempfile.TemporaryDirectory()
+        orig_file = Config.EMRO_SERVER_FILE
+        Config.EMRO_SERVER_FILE = Path(tmp.name) / "emro_server.json"
+        try:
+            r_get = self.client.get("/api/emro-url")
+            self.assertEqual(r_get.status_code, 200)
+            payload = r_get.get_json()
+            hosts = [o["host"] for o in payload["options"]]
+            self.assertIn("emro.lionairthai.com", hosts)
+            self.assertIn("emro.malindoair.com", hosts)
+            self.assertIn("emro.lionair.com", hosts)
+
+            # Switch using trailing /emro/ form -> normalized cleanly
+            with patch("routes.auth.reset_user_worker"):
+                r_post = self.client.post(
+                    "/api/emro-url",
+                    json={"url": "https://emro.malindoair.com/emro/"},
+                )
+            self.assertEqual(r_post.status_code, 200)
+            self.assertEqual(
+                r_post.get_json()["active_url"],
+                "https://emro.malindoair.com/emro/Home.trax",
+            )
+            self.assertEqual(
+                Config.get_emro_urls()[0],
+                "https://emro.malindoair.com/emro/Home.trax",
+            )
+
+            # Unlisted URL rejected with 400
+            r_bad = self.client.post(
+                "/api/emro-url",
+                json={"url": "https://evil.example/emro/Home.trax"},
+            )
+            self.assertEqual(r_bad.status_code, 400)
+        finally:
+            Config.EMRO_SERVER_FILE = orig_file
+            tmp.cleanup()
 
 
 if __name__ == "__main__":

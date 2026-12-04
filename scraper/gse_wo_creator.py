@@ -5,6 +5,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Optional, Callable
+from urllib.parse import urlparse
 import requests
 from playwright.async_api import async_playwright, BrowserContext, Page
 
@@ -82,14 +83,17 @@ class GSEWorkOrderCreator:
 
         cred = Config.EMRO_USERS[user_upper]
 
-        # Fast-path check: if already logged in as THIS EXACT USER on eMRO, skip reload!
+        target_urls = Config.get_emro_urls()
+        active_host = (urlparse(target_urls[0]).hostname or "").lower()
+
+        # Fast-path check: if already logged in as THIS EXACT USER on the selected eMRO host, skip reload!
         if self.current_user == user_upper and self.page and not self.page.is_closed():
             try:
                 curr_url = self.page.url
-                if ("emro.lionair.com" in curr_url or "emro.lionairthai.com" in curr_url) and ("Home.trax" in curr_url or "Dashboard" in curr_url):
+                if active_host and active_host in curr_url.lower() and ("Home.trax" in curr_url or "Dashboard" in curr_url):
                     submit_btn = self.page.locator('#mainForm\\:j_idt169, button:has-text("Submit")').first
                     if not await submit_btn.is_visible():
-                        logger.info(f"[GSE Creator] Session already active and logged in as {user_upper}.")
+                        logger.info(f"[GSE Creator] Session already active and logged in as {user_upper} on {active_host}.")
                         return True
             except Exception:
                 pass
@@ -102,12 +106,6 @@ class GSEWorkOrderCreator:
             except Exception:
                 pass
             self.current_user = None
-
-        # Build list of URLs to try (primary + fallback)
-        target_urls = [Config.EMRO_URL]
-        fallback_url = getattr(Config, "EMRO_FALLBACK_URL", None)
-        if fallback_url and fallback_url != Config.EMRO_URL and fallback_url not in target_urls:
-            target_urls.append(fallback_url)
 
         await login_emro_page(
             page=self.page,

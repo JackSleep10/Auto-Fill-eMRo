@@ -6,6 +6,7 @@ import logging
 import sys
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright, BrowserContext, Page
 
@@ -14,6 +15,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from inventory.config import Config
+from scraper.config import Config as RootConfig
 from scraper.emro_auth import check_error_banner, dismiss_any_popups, login_emro_page
 
 logger = logging.getLogger("EmroSession")
@@ -88,12 +90,12 @@ class EmroSession:
         if not cred["totp_secret"]:
             raise ValueError(f"บัญชี {self.user} ไม่มี TOTP secret ใน .env")
 
-        if self.logged_in and await self._fav_visible():
-            return True
+        urls = RootConfig.get_emro_urls()
+        active_host = (urlparse(urls[0]).hostname or "").lower()
+        curr_url = (self.page.url or "").lower() if self.page else ""
 
-        urls = [Config.EMRO_URL]
-        if Config.EMRO_FALLBACK_URL and Config.EMRO_FALLBACK_URL not in urls:
-            urls.append(Config.EMRO_FALLBACK_URL)
+        if self.logged_in and active_host in curr_url and await self._fav_visible():
+            return True
 
         await login_emro_page(
             page=self.page,

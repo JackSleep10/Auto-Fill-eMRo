@@ -39,6 +39,10 @@
 
 ## 📜 2. ประวัติการแก้ไขและเหตุการณ์สำคัญ (Changelog & Incident History)
 
+### [2026-12-04] รองรับ Multi-Mirror eMRO (`lionairthai.com` / `malindoair.com` / `lionair.com`) พร้อมปุ่มสลับเว็บบน Header
+- เพิ่มรายชื่อโดเมนสำรองหลายตัว (`emro.lionairthai.com`, `emro.malindoair.com`, `emro.lionair.com`) ใน `scraper/config.py` (`EMRO_URLS`) และ `.env` พร้อม Failover อัตโนมัติทั้งฝั่งเปิดใบงาน (`GSEWorkOrderCreator`) และฝั่งซิงก์คลัง (`EmroSession`)
+- เพิ่ม API `GET/POST /api/emro-url` (จำกัดเฉพาะ URL ใน Whitelist ป้องกัน SSRF) และ Dropdown `#emroServerSelect` บน Header ของ Dashboard สำหรับสลับเว็บ eMRO ที่ต้องการใช้งานได้ทันที
+
 ### [2026-12-03] ยกระดับโครงสร้างและความปลอดภัยทั้งระบบ (4-Phase Full Audit Upgrade + Offline LAN)
 - **ความน่าเชื่อถือและ Concurrency (`P0`):**
   - แยก Logic การล็อกอิน/2FA/จัดการป๊อปอัป eMRO ร่วมกันไว้ที่ `scraper/emro_auth.py` และใช้งานร่วมกันทั้งฝั่งเปิดใบงาน (`scraper/gse_wo_creator.py`) และฝั่งซิงก์คลัง (`project_inventory/inventory/emro_session.py`)

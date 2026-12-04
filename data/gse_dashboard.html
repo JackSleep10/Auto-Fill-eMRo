@@ -96,6 +96,14 @@
           <span class="text-zinc-300 font-mono text-[11px]">Ready</span>
         </span>
 
+        <div class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-zinc-900/80 border border-zinc-800/80" title="เลือกเซิร์ฟเวอร์ eMRO ที่ต้องการใช้งาน">
+          <i class="fa-solid fa-globe text-zinc-400 text-[10px]"></i>
+          <select id="emroServerSelect" onchange="switchEmroServer(this.value)"
+                  class="bg-transparent text-zinc-200 text-[11px] font-mono focus:outline-none cursor-pointer max-w-[165px] truncate">
+            <option value="" class="bg-[#111113] text-zinc-200">Loading eMRO...</option>
+          </select>
+        </div>
+
         <button type="button" id="resetBrowserBtn" onclick="resetWorkerBrowser()" title="รีเซ็ต Browser Session ที่ค้าง"
                 class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900/80 border border-zinc-800/80 text-zinc-300 hover:text-white hover:border-zinc-700 text-xs transition cursor-pointer">
           <i id="resetBrowserIcon" class="fa-solid fa-rotate text-zinc-400 text-[10px]"></i>

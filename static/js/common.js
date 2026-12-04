@@ -51,6 +51,7 @@ document.addEventListener('visibilitychange', async () => {
 
 window.addEventListener('DOMContentLoaded', async () => {
   fetchCurrentUser();
+  fetchEmroUrls();
   fetchMasterList();
   fetchHistoryLogs();
   runInvSearch();
@@ -105,6 +106,50 @@ function copyIpLink() {
   const port = window.location.port || '8000';
   const link = `http://${ip}:${port}`;
   copyText(link, document.getElementById('ipBadge'));
+}
+
+async function fetchEmroUrls() {
+  const sel = document.getElementById('emroServerSelect');
+  if (!sel) return;
+  try {
+    const res = await fetch('/api/emro-url');
+    if (!res.ok) return;
+    const data = await res.json();
+    const opts = Array.isArray(data.options) ? data.options : [];
+    if (!opts.length) return;
+    sel.innerHTML = opts.map(o =>
+      `<option value="${escapeHtml(o.url)}" class="bg-[#111113] text-zinc-200">${escapeHtml(o.host)}</option>`
+    ).join('');
+    if (data.active_url) sel.value = data.active_url;
+  } catch (e) {
+    console.error("Failed to load eMRO URLs:", e);
+  }
+}
+
+async function switchEmroServer(url) {
+  if (!url) return;
+  const sel = document.getElementById('emroServerSelect');
+  if (sel) sel.disabled = true;
+  try {
+    const res = await fetch('/api/emro-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      if (sel && data.active_url) sel.value = data.active_url;
+      showCopyToast(data.message || `เปลี่ยนเว็บ eMRO เป็น ${data.active_url}`);
+    } else {
+      alert('ไม่สามารถเปลี่ยนเว็บ eMRO ได้: ' + (data.error || 'Unknown error'));
+      await fetchEmroUrls();
+    }
+  } catch (e) {
+    alert('Network Error: ' + e);
+    await fetchEmroUrls();
+  } finally {
+    if (sel) sel.disabled = false;
+  }
 }
 
 async function resetWorkerBrowser() {

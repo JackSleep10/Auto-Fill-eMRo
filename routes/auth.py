@@ -5,7 +5,7 @@ from flask import Blueprint, jsonify, redirect, render_template_string, request,
 
 from scraper.config import Config
 from services.auth_store import LoginRateLimiter, ensure_users_initialized, verify_user_credentials
-from services.batch_service import get_batch_state_snapshot
+from services.batch_service import get_batch_state_snapshot, reset_user_worker
 from services.master_service import ensure_master_list
 from services.network_utils import get_lan_ip
 
@@ -72,6 +72,41 @@ def api_me():
         "has_emro_account": connected,
         "emro_connected": connected,
         "lan_ip": get_lan_ip(),
+        "emro_active_url": Config.get_active_emro_url(),
+    })
+
+
+@auth_bp.route("/api/emro-url", methods=["GET", "POST"])
+def api_emro_url():
+    if request.method == "GET":
+        return jsonify({
+            "active_url": Config.get_active_emro_url(),
+            "options": Config.get_emro_url_options(),
+        })
+
+    data = request.get_json(silent=True) or {}
+    target_url = (data.get("url") or "").strip()
+    try:
+        saved = Config.set_active_emro_url(target_url)
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+
+    batch = get_batch_state_snapshot()
+    user = (session.get("user") or "").strip().upper()
+    note = f"สลับเว็บ eMRO หลักเป็น {saved} เรียบร้อยแล้ว"
+    if not batch.get("is_running") and user:
+        try:
+            reset_user_worker(user)
+        except Exception:
+            pass
+    elif batch.get("is_running"):
+        note = f"บันทึกเว็บ eMRO หลักเป็น {saved} แล้ว (จะมีผลในใบงานรอบถัดไป)"
+
+    return jsonify({
+        "success": True,
+        "active_url": saved,
+        "options": Config.get_emro_url_options(),
+        "message": note,
     })
 
 
